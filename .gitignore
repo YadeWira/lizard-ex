@@ -49,3 +49,5 @@ lizard-ex-*.tar.gz.sha256
 /tests/fuzz_decode
 /tests/mkblock
 /tests/test_blocks
+credenciales.md
+handoff.md
