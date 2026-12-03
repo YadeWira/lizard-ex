@@ -14,9 +14,9 @@ lizard -d file.liz     # -> file
 ```
 
 Lizard combines LZ4-style 16-bit codewords (`fastLZ4`) with 24-bit codewords (`LIZv1`), each
-optionally Huffman-coded. The format, the API and the tuning are Lizard 2.1's: a stream written
-here decodes with Lizard 2.1, and since 2.2.2 the compressed output is byte-identical release to
-release.
+optionally Huffman-coded. The format, the API and the tuning are Lizard 2.1's, and this line does
+not emit the offsets below 8 that Lizard 2.1's decoder copies wrong; since 2.2.2 the compressed
+output is byte-identical release to release.
 
 ## What this line adds
 
@@ -40,7 +40,10 @@ release.
 ## Compatibility
 
 - The block format, the frame format, the API and the levels are Lizard 2.1's. **Every stream any
-  version of this line wrote still decodes**, and a stream written here decodes with Lizard 2.1.
+  version of this line wrote still decodes**, and a stream written here is readable by Lizard 2.1
+  by construction — the formats are identical and this line does not emit the offsets below 8 that
+  2.1 copies wrong. That direction is not exercised against an upstream 2.1 binary in CI; every
+  build of this line is checked against every other with `make test-interop`.
 - Since 2.2.2 the compressed output is byte-identical release to release. The 32-bit and 64-bit
   builds may differ at six levels — the match finder works on offsets, so the word size changes
   which matches it finds — but both decode everywhere.
