@@ -168,15 +168,15 @@ test-all: test test32
 test-lizard-sparse: lizard datagen
 	@echo "\n ---- test sparse file support ----"
 	./datagen -g5M  -P100 > tmpSrc
-	$(PRGDIR)/lizard -B4D tmpSrc | $(PRGDIR)/lizard -dv --sparse > tmpB4
+	$(PRGDIR)/lizard -B4D -c tmpSrc | $(PRGDIR)/lizard -dv --sparse > tmpB4
 	diff -s tmpSrc tmpB4
-	$(PRGDIR)/lizard -B5D tmpSrc | $(PRGDIR)/lizard -dv --sparse > tmpB5
+	$(PRGDIR)/lizard -B5D -c tmpSrc | $(PRGDIR)/lizard -dv --sparse > tmpB5
 	diff -s tmpSrc tmpB5
-	$(PRGDIR)/lizard -B6D tmpSrc | $(PRGDIR)/lizard -dv --sparse > tmpB6
+	$(PRGDIR)/lizard -B6D -c tmpSrc | $(PRGDIR)/lizard -dv --sparse > tmpB6
 	diff -s tmpSrc tmpB6
-	$(PRGDIR)/lizard -B7D tmpSrc | $(PRGDIR)/lizard -dv --sparse > tmpB7
+	$(PRGDIR)/lizard -B7D -c tmpSrc | $(PRGDIR)/lizard -dv --sparse > tmpB7
 	diff -s tmpSrc tmpB7
-	$(PRGDIR)/lizard tmpSrc | $(PRGDIR)/lizard -dv --no-sparse > tmpNoSparse
+	$(PRGDIR)/lizard -c tmpSrc | $(PRGDIR)/lizard -dv --no-sparse > tmpNoSparse
 	diff -s tmpSrc tmpNoSparse
 	ls -ls tmp*
 	./datagen -s1 -g1200007 -P100 | $(PRGDIR)/lizard | $(PRGDIR)/lizard -dv --sparse > tmpOdd   # Odd size file (to generate non-full last block)
@@ -192,7 +192,7 @@ test-lizard-sparse: lizard datagen
 	cat tmp1M tmp1M > tmp2M
 	$(PRGDIR)/lizard -B5 -v tmp1M tmpC
 	$(PRGDIR)/lizard -d -v tmpC tmpR
-	$(PRGDIR)/lizard -d -v tmpC >> tmpR
+	$(PRGDIR)/lizard -dv -c tmpC >> tmpR
 	ls -ls tmp*
 	diff tmp2M tmpR
 	@$(RM) tmp*
@@ -200,13 +200,13 @@ test-lizard-sparse: lizard datagen
 test-lizard-contentSize: lizard datagen
 	@echo "\n ---- test original size support ----"
 	./datagen -g15M > tmp
-	$(PRGDIR)/lizard -v tmp | $(PRGDIR)/lizard -t
-	$(PRGDIR)/lizard -v --content-size tmp | $(PRGDIR)/lizard -d > tmp2
+	$(PRGDIR)/lizard -vc tmp | $(PRGDIR)/lizard -t
+	$(PRGDIR)/lizard -vc --content-size tmp | $(PRGDIR)/lizard -d > tmp2
 	diff -s tmp tmp2
 	# test large size [2-4] GB
 	@./datagen -g3G -P100 | $(PRGDIR)/lizard | $(PRGDIR)/lizard --decompress --force --sparse - tmp
 	@ls -ls tmp
-	$(PRGDIR)/lizard --quiet --content-size tmp | $(PRGDIR)/lizard --verbose --decompress --force --sparse - tmp2
+	$(PRGDIR)/lizard --quiet -c --content-size tmp | $(PRGDIR)/lizard --verbose --decompress --force --sparse - tmp2
 	@ls -ls tmp2
 	@$(RM) tmp*
 
@@ -215,10 +215,10 @@ test-lizard-frame-concatenation: lizard datagen
 	@echo -n > empty.test
 	@echo hi > nonempty.test
 	cat nonempty.test empty.test nonempty.test > orig.test
-	@$(PRGDIR)/lizard -zq empty.test > empty.liz.test
-	@$(PRGDIR)/lizard -zq nonempty.test > nonempty.liz.test
+	@$(PRGDIR)/lizard -zqc empty.test > empty.liz.test
+	@$(PRGDIR)/lizard -zqc nonempty.test > nonempty.liz.test
 	cat nonempty.liz.test empty.liz.test nonempty.liz.test > concat.liz.test
-	$(PRGDIR)/lizard -d concat.liz.test > result.test
+	$(PRGDIR)/lizard -dc concat.liz.test > result.test
 	sdiff orig.test result.test
 	@$(RM) *.test
 	@echo frame concatenation test completed

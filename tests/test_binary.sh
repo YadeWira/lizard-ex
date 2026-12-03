@@ -209,7 +209,7 @@ else
 fi
 
 # --- failure cases ---------------------------------------------------------
-run "$BIN" -d "$WORK/text"; [ $? -ne 0 ] && ok || bad "decompressing a non-lizard file succeeded"
+run "$BIN" -d -c "$WORK/text"; [ $? -ne 0 ] && ok || bad "decompressing a non-lizard file succeeded"
 run "$BIN" "$WORK/does-not-exist"; [ $? -ne 0 ] && ok || bad "compressing a missing file succeeded"
 run "$BIN" -t "$WORK/does-not-exist"; [ $? -ne 0 ] && ok || bad "testing a missing file succeeded"
 

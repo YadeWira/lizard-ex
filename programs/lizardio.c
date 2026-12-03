@@ -253,6 +253,44 @@ static FILE* LizardIO_openSrcFile(const char* srcFileName)
     return f;
 }
 
+/** LizardIO_isSameFile() :
+ * @result : 1 if both names resolve to the same existing file, 0 otherwise.
+ * The comparison follows symlinks and hard links: same device and inode on
+ * POSIX, same volume serial and file index on Windows.  stdin, stdout and the
+ * null device are never "the same file". */
+static int LizardIO_isSameFile(const char* f1, const char* f2)
+{
+    if (!strcmp(f1, stdinmark) || !strcmp(f1, stdoutmark) || !strcmp(f1, nulmark)) return 0;
+    if (!strcmp(f2, stdinmark) || !strcmp(f2, stdoutmark) || !strcmp(f2, nulmark)) return 0;
+
+#if defined(_WIN32)
+    {   HANDLE h1, h2;
+        BY_HANDLE_FILE_INFORMATION i1, i2;
+        int same = 0;
+        h1 = CreateFileA(f1, 0, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (h1 == INVALID_HANDLE_VALUE) return 0;
+        h2 = CreateFileA(f2, 0, FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (h2 != INVALID_HANDLE_VALUE) {
+            if (GetFileInformationByHandle(h1, &i1) && GetFileInformationByHandle(h2, &i2))
+                same = (i1.dwVolumeSerialNumber == i2.dwVolumeSerialNumber) &&
+                       (i1.nFileIndexHigh == i2.nFileIndexHigh) &&
+                       (i1.nFileIndexLow == i2.nFileIndexLow);
+            CloseHandle(h2);
+        }
+        CloseHandle(h1);
+        return same;
+    }
+#else
+    {   stat_t s1, s2;
+        if (stat(f1, &s1) != 0 || stat(f2, &s2) != 0) return 0;
+        return (s1.st_dev == s2.st_dev) && (s1.st_ino == s2.st_ino);
+    }
+#endif
+}
+
+
 /** FIO_openDstFile() :
  * condition : `dstFileName` must be non-NULL.
  * @result : FILE* to `dstFileName`, or NULL if it fails */
@@ -368,6 +406,13 @@ static int LizardIO_compressFilename_extRess(cRess_t ress, const char* srcFileNa
     /* Init */
     srcFile = LizardIO_openSrcFile(srcFileName);
     if (srcFile == NULL) return 1;
+    /* Output = input would truncate the input before it is read, even with
+       -f.  Refuse it (also through symlinks and hard links). */
+    if (LizardIO_isSameFile(srcFileName, dstFileName)) {
+        DISPLAYLEVEL(1, "%s: input and output are the same file; refusing to overwrite it\n", dstFileName);
+        fclose(srcFile);
+        return 1;
+    }
     dstFile = LizardIO_openDstFile(dstFileName);
     if (dstFile == NULL) { fclose(srcFile); return 1; }
     memset(&prefs, 0, sizeof(prefs));
@@ -808,7 +853,8 @@ static int LizardIO_decompressSrcFile(dRess_t ress, const char* input_filename, 
     /* Close */
     fclose(finput);
 
-    if (g_removeSrcFile) { if (remove(input_filename)) EXM_THROW(45, "Remove error : %s: %s", input_filename, strerror(errno)); }  /* remove source file : --rm */
+    /* --rm never deletes anything in test mode: -t must not touch the file. */
+    if (g_removeSrcFile && !g_testMode) { if (remove(input_filename)) EXM_THROW(45, "Remove error : %s: %s", input_filename, strerror(errno)); }  /* remove source file : --rm */
 
     /* Final Status */
     DISPLAYLEVEL(2, "\r%79s\r", "");
@@ -822,6 +868,13 @@ static int LizardIO_decompressSrcFile(dRess_t ress, const char* input_filename, 
 static int LizardIO_decompressDstFile(dRess_t ress, const char* input_filename, const char* output_filename)
 {
     FILE* foutput;
+
+    /* Output = input would truncate the input before it is read, even with
+       -f.  Refuse it (also through symlinks and hard links). */
+    if (LizardIO_isSameFile(input_filename, output_filename)) {
+        DISPLAYLEVEL(1, "%s: input and output are the same file; refusing to overwrite it\n", output_filename);
+        return 1;
+    }
 
     /* Init */
     foutput = LizardIO_openDstFile(output_filename);
@@ -875,6 +928,18 @@ int LizardIO_decompressMultipleFilenames(const char** inFileNamesTable, int ifnt
     dRess_t ress = LizardIO_createDResources();
 
     if (outFileName==NULL) return ifntSize;   /* not enough memory */
+
+    /* -t: decode in memory and verify.  No output file is derived, opened or
+       created: the old path derived FILE from FILE.liz, so "lizard -t -m"
+       left an empty FILE behind and did not test anything. */
+    if (g_testMode) {
+        for (i=0; i<ifntSize; i++)
+            missingFiles += LizardIO_decompressSrcFile(ress, inFileNamesTable[i], nulmark);
+        LizardIO_freeDResources(ress);
+        free(outFileName);
+        return missingFiles;
+    }
+
     ress.dstFile = LizardIO_openDstFile(stdoutmark);
 
     for (i=0; i<ifntSize; i++) {

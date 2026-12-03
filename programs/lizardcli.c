@@ -521,9 +521,12 @@ int main(int argc, const char** argv)
     if (!strcmp(input_filename, stdinmark) && !output_filename)
         output_filename = stdoutmark;
 
-    /* No output filename ==> try to select one automatically (when possible) */
+    /* No output filename ==> try to select one automatically (when possible).
+       A named input always gets the derived name (FILE.liz / FILE), whatever
+       stdout is: writing a compressed stream to a redirected stdout because
+       the caller forgot an output name is a footgun.  -c/--stdout and '-'
+       are the explicit ways to write to stdout. */
     while ((!output_filename) && (multiple_inputs==0)) {
-        if (!IS_CONSOLE(stdout)) { output_filename=stdoutmark; break; }   /* Default to stdout whenever possible (i.e. not a console) */
         if (mode == om_auto) {  /* auto-determine compression or decompression, based on file extension */
             size_t const inSize  = strlen(input_filename);
             size_t const extSize = strlen(LIZARD_EXTENSION);
