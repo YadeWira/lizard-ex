@@ -56,8 +56,10 @@ release.
 Every [release][relLink] carries binaries for Linux (x86_64, i386, arm64), Windows (x64, x86) and
 macOS (arm64), plus `SHA256SUMS`. There is no installer.
 
+Download the archive you need and `SHA256SUMS` into the same directory:
+
 ```sh
-sha256sum -c SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS     # shasum -a 256 -c --ignore-missing on macOS
 tar xf lizard-ex-2.3.2-linux-x86_64.tar.gz
 sudo install -m 755 lizard-ex-2.3.2-linux-x86_64/lizard /usr/local/bin/
 ```
@@ -97,7 +99,7 @@ Ubuntu 24.04, gcc 14.2, on `silesia.tar` (211,957,760 bytes). Each tool ran its 
 benchmark (`-b<level> -i2`), best of three runs. LZ4 is 1.10.0 and zstd is 1.5.7. 2.3.1 and 2.3.2
 were decoder fixes: the output and the speeds are unchanged within noise.
 
-| Compressor | Level | Size | Ratio | Compression | Decompression |
+| Compressor | Level | Size | Ratio (x) | Compression | Decompression |
 |---|---|---|---|---|---|
 | **lizard-ex** | `-10` | 103.4 MB | 2.050 | 445 MB/s | 2560 MB/s |
 | **lizard-ex** | `-12` | 86.2 MB | 2.458 | 117 MB/s | 2458 MB/s |
@@ -117,8 +119,8 @@ were decoder fixes: the output and the speeds are unchanged within noise.
 
 LZ4 is faster on both sides at a slightly better ratio, zstd reaches a much better ratio while
 decoding at half to a quarter of the speed, and Lizard sits in between: its decoder is the cheap
-one, which is what it was built for. Method and the rejected experiments:
-[Benchmarks][wikiBenchmarks].
+one, which is what it was built for. Ratio (x) is original size divided by compressed size. Method
+and the rejected experiments: [Benchmarks][wikiBenchmarks].
 
 ## Library
 
