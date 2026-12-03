@@ -119,19 +119,20 @@ FORCE_INLINE int Lizard_decompress_LIZv1(
             /* get matchlength */
             length = (token >> RUN_BITS_LIZv1) & MAX_SHORT_MATCHLEN;
             if (length == MAX_SHORT_MATCHLEN) {
-                if (unlikely(ctx->literalsPtr > iend - 1)) { LIZARD_LOG_DECOMPRESS_LIZv1("6"); goto _output_error; } 
-                length = *ctx->literalsPtr;
+                if (unlikely(ctx->literalsPtr > iend - 1)) { LIZARD_LOG_DECOMPRESS_LIZv1("6"); goto _output_error; }
+                length = *ctx->literalsPtr++;
                 if unlikely(length >= 254) {
                     if (length == 254) {
-                        length = MEM_readLE16(ctx->literalsPtr+1);
+                        if (unlikely(ctx->literalsPtr > iend - 2)) { LIZARD_LOG_DECOMPRESS_LIZv1("6B"); goto _output_error; }  /* overflow detection */
+                        length = MEM_readLE16(ctx->literalsPtr);
                         ctx->literalsPtr += 2;
                     } else {
-                        length = MEM_readLE24(ctx->literalsPtr+1);
+                        if (unlikely(ctx->literalsPtr > iend - 3)) { LIZARD_LOG_DECOMPRESS_LIZv1("6C"); goto _output_error; }  /* overflow detection */
+                        length = MEM_readLE24(ctx->literalsPtr);
                         ctx->literalsPtr += 3;
                     }
                 }
                 length += MAX_SHORT_MATCHLEN;
-                ctx->literalsPtr++;
                 if (unlikely((size_t)(op+length)<(size_t)(op))) { LIZARD_LOG_DECOMPRESS_LIZv1("7"); goto _output_error; }  /* overflow detection */
             }
 
@@ -148,18 +149,19 @@ FORCE_INLINE int Lizard_decompress_LIZv1(
         }
         else 
         { 
-            if (unlikely(ctx->literalsPtr > iend - 1)) { LIZARD_LOG_DECOMPRESS_LIZv1("9"); goto _output_error; } 
-            length = *ctx->literalsPtr;
+            if (unlikely(ctx->literalsPtr > iend - 1)) { LIZARD_LOG_DECOMPRESS_LIZv1("9"); goto _output_error; }
+            length = *ctx->literalsPtr++;
             if unlikely(length >= 254) {
                 if (length == 254) {
-                    length = MEM_readLE16(ctx->literalsPtr+1);
+                    if (unlikely(ctx->literalsPtr > iend - 2)) { LIZARD_LOG_DECOMPRESS_LIZv1("9B"); goto _output_error; }  /* overflow detection */
+                    length = MEM_readLE16(ctx->literalsPtr);
                     ctx->literalsPtr += 2;
                 } else {
-                    length = MEM_readLE24(ctx->literalsPtr+1);
+                    if (unlikely(ctx->literalsPtr > iend - 3)) { LIZARD_LOG_DECOMPRESS_LIZv1("9C"); goto _output_error; }  /* overflow detection */
+                    length = MEM_readLE24(ctx->literalsPtr);
                     ctx->literalsPtr += 3;
                 }
             }
-            ctx->literalsPtr++;
             length += LIZARD_LAST_LONG_OFF + MM_LONGOFF;
 
             if (unlikely(ctx->offset24Ptr > ctx->offset24End - 3)) { LIZARD_LOG_DECOMPRESS_LIZv1("10"); goto _output_error; } 
