@@ -1,3 +1,20 @@
+lizard-ex v2.3.3
+Patch release.  The compressed format, the API and the compressed output are
+unchanged.
+
+Library:
+- The LIZv1 decoder read the length of a long match from the literal stream
+  without checking that the two or three bytes of a 254 (or 255) extension are
+  inside the input.  A block that ends right after the 254 byte made
+  `Lizard_decompress_safe()` read up to two bytes past the input (three for
+  255); a heap-buffer-overflow under AddressSanitizer.  It is the same class of
+  bug that 2.2.1 fixed in the literal-length extension, but these two branches
+  were missed.  Found by the nightly decoder fuzzer against 2.3.2, which had
+  been failing on it since 2026-11-26.
+- `tests/test_blocks.c` builds one truncated block per branch by hand and
+  requires the decoder to reject them.  The fix does not change the output of
+  valid streams.
+
 lizard-ex v2.3.2
 Patch release.  The compressed format, the API and the compressed output are
 unchanged.
