@@ -1,30 +1,126 @@
-lizard-ex - the maintained line of Lizard
---------------------------------------------------------
+# lizard-ex
 
-**lizard-ex** is the maintenance line of [Lizard], the compressor with very
-fast decompression.  The code base is Lizard 2.1, with its API, its block and
-frame formats and its compression levels **unchanged**: a stream written here
-decodes with Lizard 2.1, and 2.2.2 and later produce the same bytes as the
-release before them.
+**A maintained line of [Lizard]**: the compressor with very fast decompression. The same block and
+frame formats, the same C API and the same `-10` … `-49` levels, lossless.
 
 | Component | Status |
-|-----------|--------|
+|---|---|
 | CI | [![CI][ciBadge]][ciLink] |
 | Latest release | [![release v2.3.2][relBadge]][relLink] |
 
-Quick start
---------------------------------------------------------
+```sh
+lizard -29 file        # -> file.liz
+lizard -d file.liz     # -> file
+```
+
+Lizard combines LZ4-style 16-bit codewords (`fastLZ4`) with 24-bit codewords (`LIZv1`), each
+optionally Huffman-coded. The format, the API and the tuning are Lizard 2.1's: a stream written
+here decodes with Lizard 2.1, and since 2.2.2 the compressed output is byte-identical release to
+release.
+
+## What this line adds
+
+- **A matrix that is actually run on every push.** Linux x86_64 (gcc, clang, `-Werror`,
+  `-Wconversion`, ASan, UBSan), Linux i386, Linux arm64 on a native runner, Windows x86 and x86_64
+  built with mingw-w64 and executed on a Windows runner, macOS arm64.
+- **A portability guarantee that is checked, not assumed.** `make test-interop` requires every
+  stream to decode with every build, and builds that share a pointer width to produce identical
+  bytes.
+- **Fuzzing.** `make test-fuzz` feeds arbitrary and corrupted bytes to the decoders under ASan and
+  UBSan, whole, byte by byte and in chunks that follow the decoder's own hint. It found the read
+  past the input in the LIZv1 literal copy (2.2.1) and in the stream length (2.3.1); a nightly
+  15-minute run keeps it going.
+- **Fixes for what the matrix and the fuzzers find**, listed in [`NEWS`](NEWS).
+- **Release binaries** for six targets, reproducible from the tag, with `SHA256SUMS`, each checked
+  with `tests/test_binary.sh` before it is attached.
+- **A command line that does not destroy data**: a named input always gets its derived output name,
+  `-t` writes nothing, and writing over the input (directly, through a symlink or a hard link) is
+  refused even with `-f`.
+
+## Compatibility
+
+- The block format, the frame format, the API and the levels are Lizard 2.1's. **Every stream any
+  version of this line wrote still decodes**, and a stream written here decodes with Lizard 2.1.
+- Since 2.2.2 the compressed output is byte-identical release to release. The 32-bit and 64-bit
+  builds may differ at six levels — the match finder works on offsets, so the word size changes
+  which matches it finds — but both decode everywhere.
+- Damaged input makes the decoder return an error instead of reading or writing out of bounds. The
+  frame checksum (XXH32) is on by default and detects corruption; `--no-frame-crc` removes it, and
+  no checksum authenticates data.
+- This line deliberately does not emit offsets below 8: they are legal and a 2.1 decoder copies
+  them wrong, which would break the promise above. Details and limits:
+  [Compatibility and format][wikiFormat].
+
+## Install
+
+Every [release][relLink] carries binaries for Linux (x86_64, i386, arm64), Windows (x64, x86) and
+macOS (arm64), plus `SHA256SUMS`. There is no installer.
 
 ```sh
-make                       # lib/liblizard.{a,so} and programs/lizard
-make test-fast             # bounded regression suite, a few minutes
-make test-binary           # 234 command line checks on the built program
-make test-fuzz             # decoder fuzzing (libFuzzer + ASan/UBSan), one minute
-make test-interop          # cross-build stream compatibility (needs cross toolchains)
-make windows               # Windows x64 lizard.exe with mingw-w64
-programs/lizard -29 file   # compress to file.liz
-programs/lizard -d file.liz
+sha256sum -c SHA256SUMS
+tar xf lizard-ex-2.3.2-linux-x86_64.tar.gz
+sudo install -m 755 lizard-ex-2.3.2-linux-x86_64/lizard /usr/local/bin/
 ```
+
+Or build from source: `make` (C99 compiler; gcc, clang or mingw-w64). Archives, quarantine on macOS
+and the exact contents: [Installing][wikiInstalling].
+
+## Using lizard
+
+```
+lizard [arg] [input] [output]
+```
+
+| Argument | Meaning |
+|---|---|
+| `-10` … `-49` | compression level (see [Compression levels][wikiLevels]) |
+| `-d` | decompress (default when the name ends in `.liz`) |
+| `-z` | force compression |
+| `-t` | test integrity; writes nothing |
+| `-m` | multiple input files, derived output names |
+| `-r` | recurse into directories (implies `-m`) |
+| `-f` | overwrite an existing output |
+| `-c` | write to stdout, even to a console |
+| `-B#`, `-BD` | block size (1–7) and linked blocks |
+| `--no-frame-crc`, `--content-size`, `--[no-]sparse` | frame and file options |
+| `-V` | version |
+| `-h` / `-H` | short / long help |
+
+A named input always gets its derived name; use `-c` or `-` to pipe. The `a`, `x`, `list`, `info`
+and `selftest` commands of the c-ex family are planned for the CLI update; today the flags above
+are the interface. Full details: [Using lizard][wikiUsing].
+
+## Benchmarks
+
+Measured with lizard-ex 2.3.0 on a single core of an **Intel Xeon E5-2697A v4 at 2.60 GHz**,
+Ubuntu 24.04, gcc 14.2, on `silesia.tar` (211,957,760 bytes). Each tool ran its own in-memory
+benchmark (`-b<level> -i2`), best of three runs. LZ4 is 1.10.0 and zstd is 1.5.7. 2.3.1 and 2.3.2
+were decoder fixes: the output and the speeds are unchanged within noise.
+
+| Compressor | Level | Size | Ratio | Compression | Decompression |
+|---|---|---|---|---|---|
+| **lizard-ex** | `-10` | 103.4 MB | 2.050 | 445 MB/s | 2560 MB/s |
+| **lizard-ex** | `-12` | 86.2 MB | 2.458 | 117 MB/s | 2458 MB/s |
+| **lizard-ex** | `-16` | 79.4 MB | 2.671 | 42.8 MB/s | 2458 MB/s |
+| **lizard-ex** | `-19` | 77.4 MB | 2.738 | 4.1 MB/s | 2413 MB/s |
+| **lizard-ex** | `-20` | 96.9 MB | 2.187 | 326 MB/s | 1758 MB/s |
+| **lizard-ex** | `-26` | 72.5 MB | 2.925 | 6.4 MB/s | 1529 MB/s |
+| **lizard-ex** | `-30` | 85.8 MB | 2.471 | 329 MB/s | 1137 MB/s |
+| **lizard-ex** | `-40` | 80.8 MB | 2.622 | 240 MB/s | 1049 MB/s |
+| **lizard-ex** | `-49` | 60.7 MB | 3.490 | 1.9 MB/s | 1084 MB/s |
+| lz4 | `-1` | 100.9 MB | 2.101 | 530 MB/s | 3314 MB/s |
+| lz4 | `-3` | 81.3 MB | 2.606 | 77.0 MB/s | 3172 MB/s |
+| lz4 | `-9` | 77.9 MB | 2.721 | 28.9 MB/s | 3182 MB/s |
+| zstd | `-1` | 73.3 MB | 2.892 | 1057 MB/s | 947 MB/s |
+| zstd | `-3` | 66.3 MB | 3.198 | 530 MB/s | 702 MB/s |
+| zstd | `-9` | 59.2 MB | 3.581 | 176 MB/s | 528 MB/s |
+
+LZ4 is faster on both sides at a slightly better ratio, zstd reaches a much better ratio while
+decoding at half to a quarter of the speed, and Lizard sits in between: its decoder is the cheap
+one, which is what it was built for. Method and the rejected experiments:
+[Benchmarks][wikiBenchmarks].
+
+## Library
 
 ```c
 #include "lizard_compress.h"
@@ -35,161 +131,56 @@ int csize = Lizard_compress(src, dst, srcSize, bound, 29);
 int dsize = Lizard_decompress_safe(dst, out, csize, outCapacity);   /* < 0 if damaged */
 ```
 
-What this line adds
---------------------------------------------------------
+`Lizard_decompress_safe` never writes past `outCapacity` and returns a negative value on damaged
+input. The block API, the frame API and the streaming/dictionary calls:
+[Library API][wikiApi].
 
-The format and the tuning are not touched; what is added is the part a library
-needs to stay usable:
+## Safety and robustness
 
-- **A matrix that is actually run on every push.**  Linux x86_64 (gcc, clang,
-  `-Werror`, `-Wconversion`, ASan, UBSan), Linux i386, Linux arm64 on a native
-  runner, Windows x86 and x86_64 built with mingw-w64 and executed on a Windows
-  runner, macOS arm64.
-- **A portability guarantee that is checked, not assumed.**  `make test-interop`
-  requires every stream to decode with every build, and builds that share a
-  pointer width to produce identical bytes.
-- **Fuzzing.**  `make test-fuzz` feeds arbitrary and corrupted bytes to the
-  decoders under ASan and UBSan, whole, byte by byte and in chunks that follow
-  the decoder's own hint.  It found a read past the input in the LIZv1 literal
-  copy (fixed in 2.2.1) in its first minute.
-- **Fixes for what the matrix and the fuzzers find**: undefined behaviour in
-  the frame and block decoders, a stored block that MSVC x64 decoded as
-  compressed, `-t` reporting success on a file that does not exist.  The list
-  is in [`NEWS`](NEWS).
-- **Release binaries** for six targets, reproducible from the tag, with
-  `SHA256SUMS`, each one checked with `tests/test_binary.sh` before it is
-  attached.
+- **Fuzzing and sanitizers.** The decoder harness runs under AddressSanitizer and
+  UndefinedBehaviorSanitizer on every push for two minutes and every night for fifteen; the suite
+  also runs under ASan/UBSan, valgrind and a poisoned-heap check.
+- **Corrupt input.** The decoders return an error instead of reading out of bounds; `-t` decodes in
+  memory and writes nothing. The frame checksum (XXH32) is on by default and catches corruption;
+  streams written with `--no-frame-crc` can be damaged without being noticed.
+- **No partial writes from a bad decode.** `-t` does not touch the filesystem, and the tool refuses
+  to write over its own input. Atomic replacement of the output is planned with the CLI update; a
+  kill during a write can still leave a truncated `.liz`.
+- **What it does not do.** It does not repair damaged streams and does not authenticate data: the
+  checksum detects accidental corruption, not tampering.
+- **Reporting a bug.** Open an issue at <https://github.com/YadeWira/lizard-ex/issues> with the
+  version, platform, compiler and the smallest input that reproduces it. See the [FAQ][wikiFaq].
 
-Windows, without Visual Studio
---------------------------------------------------------
+## Building
 
-`make windows` cross-compiles a **statically linked** `lizard.exe` with
-mingw-w64 from any POSIX host; `make windows WINCC=i686-w64-mingw32-gcc` does
-the 32-bit one.  That is the toolchain the release binaries come from, and CI
-runs them on a real Windows runner before they are attached.
+```sh
+make                       # lib/liblizard.{a,so} and programs/lizard
+make test-fast             # bounded regression suite, a few minutes
+make test-binary           # 234 command line checks on the built program
+make test-fuzz             # decoder fuzzing (libFuzzer + ASan/UBSan), one minute
+make windows               # Windows x64 lizard.exe with mingw-w64
+```
 
-**Visual Studio is not supported**: the projects were removed in 2.3.0.  If you
-built inside Visual Studio, either use `make windows` or stay on 2.2.2.
+`make test-interop` checks cross-build stream compatibility when the cross toolchains are present.
+Toolchains, sanitizers and what each suite covers: [Building][wikiBuilding] and
+[Testing][wikiTesting].
 
-Compatibility
---------------------------------------------------------
+## License
 
-The block format, the frame format, the API and the levels are Lizard 2.1's.  A
-stream written by this line decodes with Lizard 2.1, and the other way round;
-since 2.2.2 the compressed output is byte-identical release to release.
-
-The one thing this line deliberately does **not** do is emit offsets below 8.
-They are legal in the format, and 2.2.1 and later decoders handle them, but
-Lizard 2.1 copies them wrong, so enabling them would break the guarantee above.
-They cost about 2 % of ratio at the fast levels; see [compatibility][wCompat].
-
-**Documentation is in the [wiki][wiki]**: [getting started][wGS], [compression
-levels][wCL], [library API][wAPI], [compatibility][wCompat], [building][wBuild]
-and [testing][wTest].
-
-Lizard - efficient compression with very fast decompression
---------------------------------------------------------
-
-The rest of this file describes the algorithm as the original author wrote it.
-
-Lizard (formerly LZ5) is a lossless compression algorithm which contains 4 compression methods:
-- fastLZ4 : compression levels -10...-19 are designed to give fast decompression speed
-- LIZv1 : compression levels -20...-29 are designed to give better compression ratio keeping 75% of decompression speed
-- fastLZ4 + Huffman : compression levels -30...-39 add Huffman coding to fastLZ4
-- LIZv1 + Huffman : compression levels -40...-49 give the best ratio (comparable to [zlib] and low levels of [zstd]/[brotli])
-
-Lizard library is based on frequently used [LZ4] library by Yann Collet but the Lizard compression format is not compatible with LZ4.
-Lizard library is provided as open-source software using BSD 2-Clause license.
-The high compression/decompression speed is achieved without any SSE and AVX extensions.
-
+Dual, as upstream: the files in `lib/` are BSD 2-Clause; all other files are GPLv2 unless a file
+says otherwise. See [LICENSE](LICENSE).
 
 [Lizard]: https://github.com/inikep/lizard
-[wiki]: https://github.com/YadeWira/lizard-ex/wiki
-[wGS]: https://github.com/YadeWira/lizard-ex/wiki/Getting-Started
-[wCL]: https://github.com/YadeWira/lizard-ex/wiki/Compression-Levels
-[wAPI]: https://github.com/YadeWira/lizard-ex/wiki/Library-API
-[wCompat]: https://github.com/YadeWira/lizard-ex/wiki/Compatibility
-[wBuild]: https://github.com/YadeWira/lizard-ex/wiki/Building
-[wTest]: https://github.com/YadeWira/lizard-ex/wiki/Testing
-[wBench2025]: https://github.com/YadeWira/lizard-ex/wiki/Author-Benchmarks-2025
 [ciBadge]: https://github.com/YadeWira/lizard-ex/actions/workflows/ci.yml/badge.svg "Continuous Integration"
 [ciLink]: https://github.com/YadeWira/lizard-ex/actions/workflows/ci.yml
 [relLink]: https://github.com/YadeWira/lizard-ex/releases/latest
 [relBadge]: doc/badge-release.svg "Latest release"
-
-[LZ4]: https://github.com/lz4/lz4
-[zlib]: https://github.com/madler/zlib
-[zstd]: https://github.com/facebook/zstd
-[brotli]: https://github.com/google/brotli
-
-
-2025 Update
---------------------------------------------------------
-Back in 2017, Lizard 1.0 filled a niche between [LZ4] and [zstd] in terms of compression ratio, as well as compression and decompression speed. However, based on benchmarks conducted in 2025 (shared in the [wiki][wBench2025]), both LZ4 and zstd have made substantial advancements, particularly in compression and decompression speed, leaving Lizard outdated and effectively obsolete.
-
-
-Benchmarks
--------------------------
-
-Measured for this line on a **single core of an Intel Xeon E5-2697A v4 at
-2.60 GHz**, Ubuntu 24.04, gcc 14.2, on `silesia.tar` (211,957,760 bytes).  Each
-tool ran its own in-memory benchmark (`-b<level> -i2`), best of three runs.
-`lizard-ex` is 2.3.0, LZ4 is 1.10.0 and zstd is 1.5.7.
-
-These numbers are not comparable with the table further down: different
-machine, different tools.  They are here so the trade-offs of this library can
-be read against the two compressors it is measured against, on the same box.
-
-| Compressor | Level | Size | Ratio | Compression | Decompression |
-|---|---|---|---|---|---|
-| **lizard-ex 2.3.0** | `-10` | 103.4 MB | 2.050 | 445 MB/s | 2560 MB/s |
-| **lizard-ex 2.3.0** | `-12` | 86.2 MB | 2.458 | 117 MB/s | 2458 MB/s |
-| **lizard-ex 2.3.0** | `-16` | 79.4 MB | 2.671 | 42.8 MB/s | 2458 MB/s |
-| **lizard-ex 2.3.0** | `-19` | 77.4 MB | 2.738 | 4.1 MB/s | 2413 MB/s |
-| **lizard-ex 2.3.0** | `-20` | 96.9 MB | 2.187 | 326 MB/s | 1758 MB/s |
-| **lizard-ex 2.3.0** | `-26` | 72.5 MB | 2.925 | 6.4 MB/s | 1529 MB/s |
-| **lizard-ex 2.3.0** | `-30` | 85.8 MB | 2.471 | 329 MB/s | 1137 MB/s |
-| **lizard-ex 2.3.0** | `-40` | 80.8 MB | 2.622 | 240 MB/s | 1049 MB/s |
-| **lizard-ex 2.3.0** | `-49` | 60.7 MB | 3.490 | 1.9 MB/s | 1084 MB/s |
-| lz4 1.10.0 | `-1` | 100.9 MB | 2.101 | 530 MB/s | 3314 MB/s |
-| lz4 1.10.0 | `-3` | 81.3 MB | 2.606 | 77.0 MB/s | 3172 MB/s |
-| lz4 1.10.0 | `-9` | 77.9 MB | 2.721 | 28.9 MB/s | 3182 MB/s |
-| lz4 1.10.0 | `-12` | 77.3 MB | 2.743 | 9.7 MB/s | 2931 MB/s |
-| zstd 1.5.7 | `-1` | 73.3 MB | 2.892 | 1057 MB/s | 947 MB/s |
-| zstd 1.5.7 | `-3` | 66.3 MB | 3.198 | 530 MB/s | 702 MB/s |
-| zstd 1.5.7 | `-9` | 59.2 MB | 3.581 | 176 MB/s | 528 MB/s |
-| zstd 1.5.7 | `-19` | 52.9 MB | 4.010 | 7.9 MB/s | 529 MB/s |
-
-Read it as what it is: LZ4 is faster on both sides at a slightly better ratio,
-zstd reaches a much better ratio while decoding at half to a quarter of the
-speed, and Lizard sits in between — its decoder is the cheap one, which is what
-it was built for.  2.2.2 made the fast levels about 8 % faster to compress than
-2.2.1 with identical output; see [`NEWS`](NEWS).
-
-### The original author's run
-
-The 2025 benchmark in which Lizard was declared obsolete — an EPYC 9554, the
-full lz4/lz4hc/zstd/zlib/brotli comparison — is in the wiki, as written:
-[Author benchmarks 2025][wBench2025].  It is not comparable with the table
-above (different machine, different tools) and it is not updated by this line.
-
-Building and testing
--------------------------
-
-The compilers, the flags and what each suite covers are in the wiki:
-[building][wBuild] and [testing][wTest].  In short: gcc and clang on Linux and
-macOS, mingw-w64 for Windows, and no Visual Studio anywhere.
-
-
-Documentation
--------------------------
-
-The raw Lizard block compression format is detailed within [lizard_Block_format].
-
-To compress an arbitrarily long file or data stream, multiple blocks are required.
-Organizing these blocks and providing a common header format to handle their content
-is the purpose of the Frame format, defined into [lizard_Frame_format].
-Interoperable versions of Lizard must respect this frame format.
-
-[lizard_Block_format]: doc/lizard_Block_format.md
-[lizard_Frame_format]: doc/lizard_Frame_format.md
+[wikiApi]: https://github.com/YadeWira/lizard-ex/wiki/Library-API
+[wikiBenchmarks]: https://github.com/YadeWira/lizard-ex/wiki/Benchmarks
+[wikiBuilding]: https://github.com/YadeWira/lizard-ex/wiki/Building
+[wikiFaq]: https://github.com/YadeWira/lizard-ex/wiki/FAQ
+[wikiFormat]: https://github.com/YadeWira/lizard-ex/wiki/Compatibility-and-format
+[wikiInstalling]: https://github.com/YadeWira/lizard-ex/wiki/Installing
+[wikiLevels]: https://github.com/YadeWira/lizard-ex/wiki/Compression-levels
+[wikiTesting]: https://github.com/YadeWira/lizard-ex/wiki/Testing
+[wikiUsing]: https://github.com/YadeWira/lizard-ex/wiki/Using-lizard
