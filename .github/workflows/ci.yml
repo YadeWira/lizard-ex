@@ -199,7 +199,7 @@ jobs:
               -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 \
                                   gcc-i686-linux-gnu libc6-dev-i386-cross \
                                   gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
-                                  qemu-user qemu-user-static
+                                  qemu-user
 
       - name: Build the matrix
         run: sh tests/build-matrix.sh build-matrix
