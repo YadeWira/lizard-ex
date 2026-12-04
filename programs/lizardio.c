@@ -237,9 +237,11 @@ void LizardIO_setRemoveSrcFile(unsigned flag) { g_removeSrcFile = (flag>0); }
    run succeeds.  g_tmpPath is NULL for stdout, the null device and irregular
    destinations (devices, FIFOs, symlinks), which are written directly. */
 static int g_noSync = 0;
+static int g_verify = 1;
 static char* g_tmpPath = NULL;
 static const char* g_finalPath = NULL;
 int LizardIO_setNoSync(int yes) { g_noSync = (yes!=0); return g_noSync; }
+int LizardIO_setVerify(int enable) { g_verify = (enable!=0); return g_verify; }
 
 
 
@@ -355,8 +357,8 @@ static void LizardIO_syncDir(const char* path)
 }
 #endif
 
-/* Flush, sync and rename the temporary into place.  stdout is only flushed. */
-static int LizardIO_commitDstFile(FILE* f)
+/* Flush, sync and close.  stdout is only flushed. */
+static int LizardIO_closeDstFile(FILE* f)
 {
     if (f == NULL) return 1;
     if (fflush(f) != 0) {
@@ -366,7 +368,12 @@ static int LizardIO_commitDstFile(FILE* f)
     }
     if (f == stdout) return 0;
     if (!g_noSync) LIZARDIO_FSYNC(f);
-    if (fclose(f) != 0) return 1;
+    return (fclose(f) == 0) ? 0 : 1;
+}
+
+/* Rename the temporary into place (nothing for direct writes). */
+static int LizardIO_finalizeDstFile(void)
+{
     if (g_tmpPath != NULL) {
 #if defined(_WIN32)
         if (!MoveFileExA(g_tmpPath, g_finalPath, g_overwrite ? MOVEFILE_REPLACE_EXISTING : 0)) {
@@ -389,6 +396,79 @@ static int LizardIO_commitDstFile(FILE* f)
         g_finalPath = NULL;
     }
     return 0;
+}
+
+/* Close, sync and rename. */
+static int LizardIO_commitDstFile(FILE* f)
+{
+    if (LizardIO_closeDstFile(f)) return 1;
+    return LizardIO_finalizeDstFile();
+}
+
+/* Decode the temporary and compare it with the source.  The frames are read
+   in the same way the decoder does, block by block. */
+static int LizardIO_verifyFile(const char* compressedName, const char* originalName)
+{
+    static BYTE srcBuffer[64 KB], dstBuffer[64 KB], refBuffer[64 KB];
+    FILE* const cf = fopen(compressedName, "rb");
+    FILE* const of = fopen(originalName, "rb");
+    LizardF_decompressionContext_t ctx;
+    size_t nextToLoad;
+    size_t inSize = MAGICNUMBER_SIZE, outSize = 0;
+    int ok = 1;
+
+    if (cf == NULL || of == NULL) {
+        if (cf) fclose(cf);
+        if (of) fclose(of);
+        return 0;
+    }
+    if (LizardF_isError(LizardF_createDecompressionContext(&ctx, LIZARDF_VERSION))) {
+        fclose(cf); fclose(of);
+        return 0;
+    }
+    /* The decoder is primed with the magic, as in the main loop, so the file
+       pointer must already be past the four magic bytes. */
+    if (fread(srcBuffer, 1, MAGICNUMBER_SIZE, cf) != MAGICNUMBER_SIZE) {
+        LizardF_freeDecompressionContext(ctx);
+        fclose(cf); fclose(of);
+        return 0;
+    }
+    srcBuffer[0] = 0x06; srcBuffer[1] = 0x22; srcBuffer[2] = 0x4D; srcBuffer[3] = 0x18;
+    nextToLoad = LizardF_decompress(ctx, dstBuffer, &outSize, srcBuffer, &inSize, NULL);
+    if (LizardF_isError(nextToLoad)) ok = 0;
+    if (ok && outSize) {
+        if (fread(refBuffer, 1, outSize, of) != outSize || memcmp(dstBuffer, refBuffer, outSize) != 0) ok = 0;
+    }
+
+    while (ok && nextToLoad) {
+        size_t readSize, pos = 0;
+        size_t decodedBytes = sizeof(dstBuffer);
+        if (nextToLoad > sizeof(srcBuffer)) nextToLoad = sizeof(srcBuffer);
+        readSize = fread(srcBuffer, 1, nextToLoad, cf);
+        if (!readSize) { ok = 0; break; }              /* truncated */
+        while (ok && ((pos < readSize) || (decodedBytes == sizeof(dstBuffer)))) {
+            size_t remaining = readSize - pos;
+            decodedBytes = sizeof(dstBuffer);
+            nextToLoad = LizardF_decompress(ctx, dstBuffer, &decodedBytes, srcBuffer + pos, &remaining, NULL);
+            if (LizardF_isError(nextToLoad)) { ok = 0; break; }
+            pos += remaining;
+            if (decodedBytes) {
+                if (fread(refBuffer, 1, decodedBytes, of) != decodedBytes) { ok = 0; break; }
+                if (memcmp(dstBuffer, refBuffer, decodedBytes) != 0) { ok = 0; break; }
+            }
+            if (!nextToLoad) break;
+        }
+    }
+    if (ok && nextToLoad != 0) ok = 0;                 /* unfinished stream */
+    if (ok) {
+        int const extraC = fgetc(cf);
+        int const extraO = fgetc(of);
+        if (extraC != EOF || extraO != EOF) ok = 0;    /* both files must end */
+    }
+    LizardF_freeDecompressionContext(ctx);
+    fclose(cf);
+    fclose(of);
+    return ok;
 }
 
 /* Close and remove the temporary, leaving the final name untouched. */
@@ -618,9 +698,23 @@ static int LizardIO_compressFilename_extRess(cRess_t ress, const char* srcFileNa
         compressedfilesize += headerSize;
     }
 
-    /* Release files; the temporary is renamed when everything went well */
+    /* Release the source and the temporary, verify it against the source,
+       and only then rename it into place. */
     fclose (srcFile);
-    if (LizardIO_commitDstFile(dstFile)) return 1;
+    if (!strcmp(dstFileName, stdoutmark) && g_verify) {
+        static int warned = 0;
+        if (!warned) { warned = 1; DISPLAYLEVEL(2, "note: writing to stdout is not verified\n"); }
+    }
+    if (LizardIO_closeDstFile(dstFile)) return 1;
+    if (g_tmpPath != NULL && g_verify && strcmp(srcFileName, stdinmark)) {
+        if (!LizardIO_verifyFile(g_tmpPath, srcFileName)) {
+            DISPLAYLEVEL(1, "Verification failed : the compressed file does not decode to the input\n");
+            remove(g_tmpPath);
+            free(g_tmpPath); g_tmpPath = NULL; g_finalPath = NULL;
+            return 1;
+        }
+    }
+    if (LizardIO_finalizeDstFile()) return 1;
 
     /* Copy owner, file permissions and modification time */
     {   stat_t statbuf;

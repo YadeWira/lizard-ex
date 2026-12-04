@@ -100,5 +100,8 @@ void LizardIO_setRemoveSrcFile(unsigned flag);
 /* Default setting : 0 (sync the output and its directory) */
 int LizardIO_setNoSync(int yes);
 
+/* Default setting : 1 (verify a compressed file before renaming it) */
+int LizardIO_setVerify(int enable);
+
 
 #endif  /* LIZARDIO_H_237902873 */

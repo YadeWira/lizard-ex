@@ -193,6 +193,7 @@ static int usage_advanced(const char* exeName)
     PRINT_STDOUT( "--[no-]sparse  : sparse mode (default:enabled on file, disabled on stdout)\n");
     PRINT_STDOUT( "--json         : list/info: one JSON object per line\n");
     PRINT_STDOUT( "--no-sync      : do not fsync the output and its directory\n");
+    PRINT_STDOUT( "--no-verify    : do not re-read a compressed file before renaming it\n");
     PRINT_STDOUT( "Benchmark arguments :\n");
     PRINT_STDOUT( " -b#    : benchmark file(s), using # compression level (default : 1) \n");
     PRINT_STDOUT( " -e#    : test all compression levels from -bX to # (default : 1)\n");
@@ -654,6 +655,8 @@ int main(int argc, const char** argv)
                 if (!strcmp(argument,  "--force")) { LizardIO_setOverwrite(1); continue; }
                 if (!strcmp(argument,  "--no-force")) { LizardIO_setOverwrite(0); continue; }
                 if (!strcmp(argument,  "--no-sync")) { LizardIO_setNoSync(1); continue; }
+                if (!strcmp(argument,  "--verify")) { LizardIO_setVerify(1); continue; }
+                if (!strcmp(argument,  "--no-verify")) { LizardIO_setVerify(0); continue; }
                 if (!strcmp(argument,  "--sync")) { LizardIO_setNoSync(0); continue; }
                 if ((!strcmp(argument, "--stdout"))
                     || (!strcmp(argument, "--to-stdout"))) { forceStdout=1; output_filename=stdoutmark; continue; }
