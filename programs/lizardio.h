@@ -103,5 +103,12 @@ int LizardIO_setNoSync(int yes);
 /* Default setting : 1 (verify a compressed file before renaming it) */
 int LizardIO_setVerify(int enable);
 
+/* Default setting : 0 (do not remove old temporary files) */
+int LizardIO_setCleanTemps(int yes);
+
+/* 0 = auto, 1 = always, 2 = never */
+int LizardIO_setProgressMode(int mode);
+int LizardIO_setColorMode(int mode);
+
 
 #endif  /* LIZARDIO_H_237902873 */

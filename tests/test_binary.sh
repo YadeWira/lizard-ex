@@ -237,6 +237,11 @@ run "$BIN" --version; [ $? -eq 0 ] && grep -q 'Compiler:' "$LOG" && ok || bad "-
 run "$BIN" list --json "$WORK/cmd.txt.liz"; [ $? -eq 0 ] && grep -q '"compressed":' "$LOG" && ok || bad "list --json failed"
 run "$BIN" info --json "$WORK/text"; [ $? -eq 0 ] && grep -q '"format":"other"' "$LOG" && ok || bad "info --json failed on a foreign file"
 run "$BIN" -oBAD "$WORK/text"; [ $? -eq 2 ] && ok || bad "a usage error did not exit 2"
+run "$BIN" -19 --no-sync -f "$WORK/text" "$WORK/ns.liz"; [ $? -eq 0 ] && ok || bad "--no-sync failed"
+touch "$WORK/ct.liz.tmp.999999"
+touch -t 202001010000 "$WORK/ct.liz.tmp.999999" 2>/dev/null || true
+run "$BIN" -19 --clean-temps -f "$WORK/text" "$WORK/ct.liz"
+if [ $? -eq 0 ] && [ ! -e "$WORK/ct.liz.tmp.999999" ]; then ok; else bad "--clean-temps did not remove the old temporary"; fi
 
 # --- failure cases ---------------------------------------------------------
 run "$BIN" -d -c "$WORK/text"; [ $? -ne 0 ] && ok || bad "decompressing a non-lizard file succeeded"

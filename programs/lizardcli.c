@@ -194,6 +194,8 @@ static int usage_advanced(const char* exeName)
     PRINT_STDOUT( "--json         : list/info: one JSON object per line\n");
     PRINT_STDOUT( "--no-sync      : do not fsync the output and its directory\n");
     PRINT_STDOUT( "--no-verify    : do not re-read a compressed file before renaming it\n");
+    PRINT_STDOUT( "--clean-temps  : remove old temporary files before writing\n");
+    PRINT_STDOUT( "--color=auto|always|never, --progress=auto|always|never\n");
     PRINT_STDOUT( "Benchmark arguments :\n");
     PRINT_STDOUT( " -b#    : benchmark file(s), using # compression level (default : 1) \n");
     PRINT_STDOUT( " -e#    : test all compression levels from -bX to # (default : 1)\n");
@@ -303,6 +305,15 @@ static const char* lastNameFromPath(const char* path)
 }
 
 static int g_json = 0;   /* list/info: one JSON object per line */
+
+/* auto = 0, always = 1, never = 2; -1 for an unknown value */
+static int parse_tri_mode(const char* v)
+{
+    if (!strcmp(v, "auto")) return 0;
+    if (!strcmp(v, "always")) return 1;
+    if (!strcmp(v, "never")) return 2;
+    return -1;
+}
 
 static void json_string(const char* s)
 {
@@ -656,6 +667,37 @@ int main(int argc, const char** argv)
                 if (!strcmp(argument,  "--no-force")) { LizardIO_setOverwrite(0); continue; }
                 if (!strcmp(argument,  "--no-sync")) { LizardIO_setNoSync(1); continue; }
                 if (!strcmp(argument,  "--verify")) { LizardIO_setVerify(1); continue; }
+                if (!strcmp(argument,  "--clean-temps")) { LizardIO_setCleanTemps(1); continue; }
+                if (!strncmp(argument, "--color=", 8)) {
+                    int const m = parse_tri_mode(argument + 8);
+                    if (m < 0) badusage(exeName);
+                    LizardIO_setColorMode(m);
+                    continue;
+                }
+                if (!strcmp(argument,  "--color")) {
+                    int m;
+                    if (i+1 >= argc) badusage(exeName);
+                    m = parse_tri_mode(argv[++i]);
+                    if (m < 0) badusage(exeName);
+                    LizardIO_setColorMode(m);
+                    continue;
+                }
+                if (!strcmp(argument,  "--no-color")) { LizardIO_setColorMode(2); continue; }
+                if (!strncmp(argument, "--progress=", 11)) {
+                    int const m = parse_tri_mode(argument + 11);
+                    if (m < 0) badusage(exeName);
+                    LizardIO_setProgressMode(m);
+                    continue;
+                }
+                if (!strcmp(argument,  "--progress")) {
+                    int m;
+                    if (i+1 >= argc) badusage(exeName);
+                    m = parse_tri_mode(argv[++i]);
+                    if (m < 0) badusage(exeName);
+                    LizardIO_setProgressMode(m);
+                    continue;
+                }
+                if (!strcmp(argument,  "--no-progress")) { LizardIO_setProgressMode(2); continue; }
                 if (!strcmp(argument,  "--no-verify")) { LizardIO_setVerify(0); continue; }
                 if (!strcmp(argument,  "--sync")) { LizardIO_setNoSync(0); continue; }
                 if ((!strcmp(argument, "--stdout"))
@@ -664,7 +706,7 @@ int main(int argc, const char** argv)
                 if (!strcmp(argument,  "--no-frame-crc")) { LizardIO_setStreamChecksumMode(0); continue; }
                 if (!strcmp(argument,  "--content-size")) { LizardIO_setContentSize(1); continue; }
                 if (!strcmp(argument,  "--no-content-size")) { LizardIO_setContentSize(0); continue; }
-                if (!strcmp(argument,  "--json")) { g_json = 1; continue; }
+                if (!strcmp(argument,  "--json")) { g_json = 1; LizardIO_setProgressMode(2); continue; }
                 if (!strcmp(argument,  "--sparse")) { LizardIO_setSparseFile(2); continue; }
                 if (!strcmp(argument,  "--no-sparse")) { LizardIO_setSparseFile(0); continue; }
                 if (!strcmp(argument,  "--verbose")) { displayLevel++; continue; }

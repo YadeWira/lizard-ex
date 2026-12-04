@@ -58,10 +58,15 @@
 #  include <io.h>       /* _commit, _fileno */
 #  define LIZARDIO_FSYNC(f) _commit(_fileno(f))
 #else
-#  include <unistd.h>   /* fsync, close */
+#  include <unistd.h>   /* fsync, close, kill */
 #  include <fcntl.h>    /* open */
+#  include <dirent.h>   /* opendir, readdir */
+#  include <signal.h>   /* kill */
 #  define LIZARDIO_FSYNC(f) fsync(fileno(f))
 #endif
+
+static int LizardIO_progressEnabled(void);
+static int LizardIO_colorEnabled(void);
 
 
 
@@ -98,8 +103,8 @@
 #define DISPLAYLEVEL(l, ...) if (g_displayLevel>=l) { DISPLAY(__VA_ARGS__); }
 static int g_displayLevel = 0;   /* 0 : no display  ; 1: errors  ; 2 : + result + interaction + warnings ; 3 : + progression; 4 : + information */
 
-#define DISPLAYUPDATE(l, ...) if (g_displayLevel>=l) { \
-            if (((clock_t)(g_time - clock()) > refreshRate) || (g_displayLevel>=4)) \
+#define DISPLAYUPDATE(l, ...) if (g_displayLevel>=l && LizardIO_progressEnabled()) { \
+            if (((clock_t)(clock() - g_time) > refreshRate) || (g_displayLevel>=4)) \
             { g_time = clock(); DISPLAY(__VA_ARGS__); \
             if (g_displayLevel>=4) fflush(stderr); } }
 static const clock_t refreshRate = CLOCKS_PER_SEC / 6;
@@ -129,7 +134,9 @@ static int g_contentSizeFlag = 0;
 #define EXM_THROW(error, ...)                                             \
 {                                                                         \
     DEBUGOUTPUT("Error defined at %s, line %i : \n", __FILE__, __LINE__); \
+    if (LizardIO_colorEnabled()) DISPLAYLEVEL(1, "\033[1;31m");          \
     DISPLAYLEVEL(1, "Error %i : ", error);                                \
+    if (LizardIO_colorEnabled()) DISPLAYLEVEL(1, "\033[0m");             \
     DISPLAYLEVEL(1, __VA_ARGS__);                                         \
     DISPLAYLEVEL(1, " \n");                                               \
     exit(error);                                                          \
@@ -238,10 +245,45 @@ void LizardIO_setRemoveSrcFile(unsigned flag) { g_removeSrcFile = (flag>0); }
    destinations (devices, FIFOs, symlinks), which are written directly. */
 static int g_noSync = 0;
 static int g_verify = 1;
+static int g_cleanTemps = 0;
+static int g_progressMode = 0;   /* 0 auto, 1 always, 2 never */
+static int g_colorMode = 0;      /* 0 auto, 1 always, 2 never */
 static char* g_tmpPath = NULL;
 static const char* g_finalPath = NULL;
 int LizardIO_setNoSync(int yes) { g_noSync = (yes!=0); return g_noSync; }
 int LizardIO_setVerify(int enable) { g_verify = (enable!=0); return g_verify; }
+int LizardIO_setCleanTemps(int yes) { g_cleanTemps = (yes!=0); return g_cleanTemps; }
+int LizardIO_setProgressMode(int mode) { g_progressMode = mode; return g_progressMode; }
+int LizardIO_setColorMode(int mode) { g_colorMode = mode; return g_colorMode; }
+
+static int LizardIO_progressEnabled(void)
+{
+    if (g_progressMode == 1) return 1;
+    if (g_progressMode == 2) return 0;
+    return IS_CONSOLE(stderr) ? 1 : 0;
+}
+
+static int LizardIO_colorEnabled(void)
+{
+    static int cached = -1;
+    if (g_colorMode == 1) return 1;
+    if (g_colorMode == 2) return 0;
+    if (cached >= 0) return cached;
+    cached = 0;
+    if (!IS_CONSOLE(stderr)) return 0;
+    { const char* const nc = getenv("NO_COLOR");
+      const char* const term = getenv("TERM");
+      if (nc != NULL && nc[0] != 0) return 0;
+      if (term != NULL && !strcmp(term, "dumb")) return 0; }
+#if defined(_WIN32)
+    {   HANDLE h = GetStdHandle(STD_ERROR_HANDLE);
+        DWORD mode;
+        if (h == INVALID_HANDLE_VALUE || !GetConsoleMode(h, &mode)) return 0;
+        if (!SetConsoleMode(h, mode | 0x0004 /* ENABLE_VIRTUAL_TERMINAL_PROCESSING */)) return 0; }
+#endif
+    cached = 1;
+    return 1;
+}
 
 
 
@@ -356,6 +398,94 @@ static void LizardIO_syncDir(const char* path)
     if (fd >= 0) { fsync(fd); close(fd); }
 }
 #endif
+
+static int LizardIO_isTempName(const char* name, long* pid)
+{
+    const char* p = strstr(name, ".tmp.");
+    const char* q;
+    if (p == NULL) return 0;
+    p += 5;
+    if (*p == 0) return 0;
+    for (q = p; *q; q++) {
+        if (*q < '0' || *q > '9') return 0;
+    }
+    *pid = strtol(p, NULL, 10);
+    return 1;
+}
+
+static int LizardIO_dirOf(const char* path, char* buf, size_t size)
+{
+    const char* const slash = strrchr(path, '/');
+    const char* const bslash = strrchr(path, '\\');
+    const char* sep = slash;
+    if (bslash != NULL && (sep == NULL || bslash > sep)) sep = bslash;
+    if (sep == NULL) {
+        if (size < 2) return 0;
+        strcpy(buf, ".");
+        return 1;
+    }
+    {   size_t n = (size_t)(sep - path);
+        if (n == 0) n = 1;
+        if (n + 1 > size) return 0;
+        memcpy(buf, path, n);
+        buf[n] = 0;
+    }
+    return 1;
+}
+
+/* Remove DST.tmp.<pid> files older than an hour whose process is gone. */
+static void LizardIO_cleanTemps(const char* dstPath)
+{
+    char dir[4096];
+    if (!LizardIO_dirOf(dstPath, dir, sizeof(dir))) return;
+#if defined(_WIN32)
+    {
+        char pattern[4096 + 16];
+        WIN32_FIND_DATAA fd;
+        HANDLE h;
+        FILETIME limit;
+        ULARGE_INTEGER li;
+        GetSystemTimeAsFileTime(&limit);
+        li.LowPart = limit.dwLowDateTime;
+        li.HighPart = limit.dwHighDateTime;
+        li.QuadPart -= (ULONGLONG)3600 * 10000000ULL;
+        limit.dwLowDateTime = li.LowPart;
+        limit.dwHighDateTime = li.HighPart;
+        sprintf(pattern, "%s\\*.tmp.*", dir);
+        h = FindFirstFileA(pattern, &fd);
+        if (h == INVALID_HANDLE_VALUE) return;
+        do {
+            long pid;
+            if (!LizardIO_isTempName(fd.cFileName, &pid)) continue;
+            if (CompareFileTime(&fd.ftLastWriteTime, &limit) < 0) {
+                char full[4096 + 300];
+                sprintf(full, "%s\\%s", dir, fd.cFileName);
+                DeleteFileA(full);
+            }
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+#else
+    {
+        DIR* const d = opendir(dir);
+        struct dirent* e;
+        time_t const now = time(NULL);
+        if (d == NULL) return;
+        while ((e = readdir(d)) != NULL) {
+            long pid;
+            char full[4096 + 300];
+            struct stat st;
+            if (!LizardIO_isTempName(e->d_name, &pid)) continue;
+            if ((size_t)snprintf(full, sizeof(full), "%s/%s", dir, e->d_name) >= sizeof(full)) continue;
+            if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+            if (now - st.st_mtime <= 3600) continue;
+            if (kill((pid_t)pid, 0) == 0 || errno != ESRCH) continue;  /* alive, or cannot tell */
+            unlink(full);
+        }
+        closedir(d);
+    }
+#endif
+}
 
 /* Flush, sync and close.  stdout is only flushed. */
 static int LizardIO_closeDstFile(FILE* f)
@@ -521,6 +651,7 @@ static FILE* LizardIO_openDstFile(const char* dstFileName)
             f = fopen( dstFileName, "wb" );
             if (f==NULL) DISPLAYLEVEL(1, "%s: %s\n", dstFileName, strerror(errno));
         } else {
+            if (g_cleanTemps) LizardIO_cleanTemps(dstFileName);
             g_tmpPath = LizardIO_tempName(dstFileName);
             if (g_tmpPath == NULL) {
                 DISPLAYLEVEL(1, "%s: allocation error\n", dstFileName);
