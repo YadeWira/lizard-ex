@@ -157,7 +157,7 @@ input. The block API, the frame API and the streaming/dictionary calls:
 ```sh
 make                       # lib/liblizard.{a,so} and programs/lizard
 make test-fast             # bounded regression suite, a few minutes
-make test-binary           # 260 command line checks on the built program
+make test-binary           # 261 command line checks on the built program
 make test-fuzz             # decoder fuzzing (libFuzzer + ASan/UBSan), one minute
 make windows               # Windows x64 lizard.exe with mingw-w64
 ```

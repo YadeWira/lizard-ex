@@ -238,6 +238,7 @@ run "$BIN" list --json "$WORK/cmd.txt.liz"; [ $? -eq 0 ] && grep -q '"compressed
 run "$BIN" info --json "$WORK/text"; [ $? -eq 0 ] && grep -q '"format":"other"' "$LOG" && ok || bad "info --json failed on a foreign file"
 run "$BIN" -oBAD "$WORK/text"; [ $? -eq 2 ] && ok || bad "a usage error did not exit 2"
 run "$BIN" -19 --no-sync -f "$WORK/text" "$WORK/ns.liz"; [ $? -eq 0 ] && ok || bad "--no-sync failed"
+run "$BIN" -B64 "$WORK/text"; [ $? -eq 2 ] && ok || bad "a benchmark-only -B# was accepted outside bench mode"
 run "$BIN" x -f "$WORK/cmd.txt.liz" -o "$WORK/cap.out" --max-output=10; [ $? -ne 0 ] && ok || bad "--max-output did not stop a larger output"
 run "$BIN" x -f "$WORK/cmd.txt.liz" -o "$WORK/cap.out" --max-output=1G; [ $? -eq 0 ] && ok || bad "--max-output rejected a stream that fits"
 touch "$WORK/ct.liz.tmp.999999"

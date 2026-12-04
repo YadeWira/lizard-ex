@@ -613,6 +613,7 @@ int main(int argc, const char** argv)
         multiple_inputs=0,
         after_options=0,
         command_seen=0,
+        benchBlockBytes=0,
         output_is_derived=0,
         output_from_o=0,
         operationResult=0;
@@ -844,11 +845,7 @@ int main(int argc, const char** argv)
                                 } else {
                                     if (B < 32) badusage(exeName);
                                     BMK_SetBlockSize(B);
-                                    if (B >= 1024) {
-                                        DISPLAYLEVEL(2, "bench: using blocks of size %u KB \n", (U32)(B>>10));
-                                    } else {
-                                        DISPLAYLEVEL(2, "bench: using blocks of size %u bytes \n", (U32)(B));
-                                    }
+                                    benchBlockBytes = (int)B;
                                 }
                                 break;
                             }
@@ -933,6 +930,11 @@ int main(int argc, const char** argv)
         DISPLAYLEVEL(1, "Warning : %s won't be used ! Do you want multiple input files (-m) ? \n", argument);
     }
 
+    if (benchBlockBytes && mode != om_bench) {
+        DISPLAYLEVEL(1, "-B# >= 32 is only for bench mode\n");
+        badusage(exeName);
+    }
+
     DISPLAYLEVEL(3, WELCOME_MESSAGE);
     if ((mode == om_compress) || (mode == om_bench)) DISPLAYLEVEL(4, "Blocks size : %i KB\n", (U32)(blockSize>>10));
 
@@ -964,6 +966,11 @@ int main(int argc, const char** argv)
 
     /* benchmark and test modes */
     if (mode == om_bench) {
+        if (benchBlockBytes >= 1024) {
+            DISPLAYLEVEL(2, "bench: using blocks of size %u KB\n", (U32)benchBlockBytes >> 10);
+        } else if (benchBlockBytes > 0) {
+            DISPLAYLEVEL(2, "bench: using blocks of size %i bytes\n", benchBlockBytes);
+        }
         BMK_setNotificationLevel(displayLevel);
         operationResult = BMK_benchFiles(inFileNames, ifnIdx, cLevel, cLevelLast);
         goto _cleanup;
