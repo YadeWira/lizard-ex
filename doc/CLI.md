@@ -106,7 +106,7 @@ commands use 0/1/2/3. With `-m`, a run continues after a failure and exits 1 at 
 - `x` checks the frame's content checksum (XXH32) when the frame carries one; `--no-frame-crc`
   streams have no checksum, so only the decode is checked.
 - `t` does the same as `x` and writes nothing; it also refuses an empty input.
-- `--max-output=SIZE` (and `--max-memory=SIZE`, the same limit for the fixedsize decoder buffers)
+- `--max-output=SIZE` (and `--max-memory=SIZE`, the same limit for the fixed-size decoder buffers)
   stops the decode before a block would take the output past SIZE; the run exits 1.
 
 ## Temporary files and interruption
