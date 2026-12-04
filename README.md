@@ -85,7 +85,7 @@ and the exact contents: [Installing][wikiInstalling].
 
 Options: `-10` … `-49` levels, `-f`, `-c`/`--stdout`, `-o FILE`, `--output-dir=DIR`, `-m`, `-r`,
 `-B#`/`-BD`, `--no-frame-crc`, `--content-size`, `--[no-]sparse`, `--verify`/`--no-verify`,
-`--clean-temps`, `--no-sync`, `--json` (for `list`/`info`), `--color`/`--progress`. A named input
+`--clean-temps`, `--no-sync`, `--max-output`/`--max-memory`, `--json` (for `list`/`info`), `--color`/`--progress`. A named input
 always gets its derived name; use `-c` or `-` to pipe. Every command, switch and exit code:
 [`doc/CLI.md`](doc/CLI.md) and [Using lizard][wikiUsing].
 
@@ -157,7 +157,7 @@ input. The block API, the frame API and the streaming/dictionary calls:
 ```sh
 make                       # lib/liblizard.{a,so} and programs/lizard
 make test-fast             # bounded regression suite, a few minutes
-make test-binary           # 258 command line checks on the built program
+make test-binary           # 260 command line checks on the built program
 make test-fuzz             # decoder fuzzing (libFuzzer + ASan/UBSan), one minute
 make windows               # Windows x64 lizard.exe with mingw-w64
 ```

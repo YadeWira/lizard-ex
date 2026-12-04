@@ -51,6 +51,7 @@ lizard info --json file.liz
 | `--no-verify` | do not re-read a compressed file before renaming it |
 | `--no-sync`, `--sync` | skip (or force) the fsyncs |
 | `--clean-temps` | remove old `*.tmp.<pid>` files in the output directory |
+| `--max-output=SIZE`, `--max-memory=SIZE` | refuse to decode more than SIZE (K/M/G) |
 | `--json` | `list` and `info`: one JSON object per line |
 | `--color=auto\|always\|never`, `--no-color` | color of error messages |
 | `--progress=auto\|always\|never`, `--no-progress` | the `\r` progress lines |
@@ -105,6 +106,8 @@ commands use 0/1/2/3. With `-m`, a run continues after a failure and exits 1 at 
 - `x` checks the frame's content checksum (XXH32) when the frame carries one; `--no-frame-crc`
   streams have no checksum, so only the decode is checked.
 - `t` does the same as `x` and writes nothing; it also refuses an empty input.
+- `--max-output=SIZE` (and `--max-memory=SIZE`, the same limit for the fixedsize decoder buffers)
+  stops the decode before a block would take the output past SIZE; the run exits 1.
 
 ## Temporary files and interruption
 

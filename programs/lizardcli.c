@@ -194,6 +194,7 @@ static int usage_advanced(const char* exeName)
     PRINT_STDOUT( "--json         : list/info: one JSON object per line\n");
     PRINT_STDOUT( "--no-sync      : do not fsync the output and its directory\n");
     PRINT_STDOUT( "--no-verify    : do not re-read a compressed file before renaming it\n");
+    PRINT_STDOUT( "--max-output=SIZE, --max-memory=SIZE : refuse to decode more than SIZE (K/M/G)\n");
     PRINT_STDOUT( "--clean-temps  : remove old temporary files before writing\n");
     PRINT_STDOUT( "--color=auto|always|never, --progress=auto|always|never\n");
     PRINT_STDOUT( "Benchmark arguments :\n");
@@ -305,6 +306,27 @@ static const char* lastNameFromPath(const char* path)
 }
 
 static int g_json = 0;   /* list/info: one JSON object per line */
+
+/* SIZE: decimal bytes, optionally followed by K, M or G (1024-based). */
+static unsigned long long parse_size(const char* s)
+{
+    unsigned long long v = 0;
+    int any = 0;
+    while (*s >= '0' && *s <= '9') { v = v * 10 + (unsigned)(*s - '0'); s++; any = 1; }
+    if (!any) return 0;
+    if (*s) {
+        unsigned long long mul;
+        char const c = *s++;
+        if (*s) return 0;
+        if (c == 'k' || c == 'K') mul = 1024ULL;
+        else if (c == 'm' || c == 'M') mul = 1024ULL * 1024ULL;
+        else if (c == 'g' || c == 'G') mul = 1024ULL * 1024ULL * 1024ULL;
+        else return 0;
+        if (v > (~0ULL) / mul) return 0;
+        v *= mul;
+    }
+    return v;
+}
 
 /* auto = 0, always = 1, never = 2; -1 for an unknown value */
 static int parse_tri_mode(const char* v)
@@ -698,6 +720,20 @@ int main(int argc, const char** argv)
                     continue;
                 }
                 if (!strcmp(argument,  "--no-progress")) { LizardIO_setProgressMode(2); continue; }
+                if (!strncmp(argument, "--max-output=", 13) || !strncmp(argument, "--max-memory=", 13)) {
+                    unsigned long long const n = parse_size(argument + 13);
+                    if (n == 0) badusage(exeName);
+                    LizardIO_setMaxOutput(n);
+                    continue;
+                }
+                if (!strcmp(argument, "--max-output") || !strcmp(argument, "--max-memory")) {
+                    unsigned long long n;
+                    if (i+1 >= argc) badusage(exeName);
+                    n = parse_size(argv[++i]);
+                    if (n == 0) badusage(exeName);
+                    LizardIO_setMaxOutput(n);
+                    continue;
+                }
                 if (!strcmp(argument,  "--no-verify")) { LizardIO_setVerify(0); continue; }
                 if (!strcmp(argument,  "--sync")) { LizardIO_setNoSync(0); continue; }
                 if ((!strcmp(argument, "--stdout"))

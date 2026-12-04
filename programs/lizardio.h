@@ -110,5 +110,8 @@ int LizardIO_setCleanTemps(int yes);
 int LizardIO_setProgressMode(int mode);
 int LizardIO_setColorMode(int mode);
 
+/* Default setting : 0 (no limit).  Also used for --max-memory. */
+int LizardIO_setMaxOutput(unsigned long long bytes);
+
 
 #endif  /* LIZARDIO_H_237902873 */

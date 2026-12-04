@@ -247,6 +247,7 @@ static int g_noSync = 0;
 static int g_verify = 1;
 static int g_cleanTemps = 0;
 static int g_progressMode = 0;   /* 0 auto, 1 always, 2 never */
+static unsigned long long g_maxOutput = 0;   /* 0 = no limit */
 static int g_colorMode = 0;      /* 0 auto, 1 always, 2 never */
 static char* g_tmpPath = NULL;
 static const char* g_finalPath = NULL;
@@ -255,6 +256,7 @@ int LizardIO_setVerify(int enable) { g_verify = (enable!=0); return g_verify; }
 int LizardIO_setCleanTemps(int yes) { g_cleanTemps = (yes!=0); return g_cleanTemps; }
 int LizardIO_setProgressMode(int mode) { g_progressMode = mode; return g_progressMode; }
 int LizardIO_setColorMode(int mode) { g_colorMode = mode; return g_colorMode; }
+int LizardIO_setMaxOutput(unsigned long long bytes) { g_maxOutput = bytes; return (bytes != 0); }
 
 static int LizardIO_progressEnabled(void)
 {
@@ -1077,6 +1079,8 @@ static unsigned long long LizardIO_decompressLizardF(dRess_t ress, FILE* srcFile
 
             /* Write Block */
             if (decodedBytes) {
+                if (g_maxOutput != 0 && filesize + decodedBytes > g_maxOutput)
+                    EXM_THROW(1, "Output exceeds the --max-output limit");
                 if (!g_testMode)
                     storedSkips = LizardIO_fwriteSparse(dstFile, ress.dstBuffer, decodedBytes, storedSkips);
                 filesize += decodedBytes;
