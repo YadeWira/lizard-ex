@@ -311,8 +311,8 @@ static FILE* LizardIO_openDstFile(const char* dstFileName)
             f = fopen( dstFileName, "rb" );
             if (f != NULL) {  /* dest exists, prompt for overwrite authorization */
                 fclose(f);
-                if (g_displayLevel <= 1) {  /* No interaction possible */
-                    DISPLAY("%s already exists; not overwritten  \n", dstFileName);
+                if (g_displayLevel <= 1 || !IS_CONSOLE(stdin)) {  /* No interaction possible */
+                    DISPLAY("%s already exists; not overwritten\n", dstFileName);
                     return NULL;
                 }
                 DISPLAY("%s already exists; do you wish to overwrite (y/N) ? ", dstFileName);
@@ -800,7 +800,16 @@ static unsigned long long selectDecoder(dRess_t ress, FILE* finput, FILE* foutpu
       g_magicRead = 0;
     } else {
       size_t const nbReadBytes = fread(MNstore, 1, MAGICNUMBER_SIZE, finput);
-      if (nbReadBytes==0) { nbCalls = 0; return ENDOFSTREAM; }   /* EOF */
+      if (nbReadBytes==0) {
+          /* An empty file is not an empty stream: a stream starts with the
+             magic.  Only EOF after at least one stream, or an empty input in
+             pass-through mode (-d -f), is accepted; -t and a plain -d report
+             the empty input as unrecognized. */
+          if (nbCalls == 1 && (g_testMode || !g_overwrite))
+              EXM_THROW(44, "Unrecognized header : empty input");
+          nbCalls = 0;
+          return ENDOFSTREAM;
+      }
       if (nbReadBytes != MAGICNUMBER_SIZE) EXM_THROW(40, "Unrecognized header : Magic Number unreadable");
       magicNumber = LizardIO_readLE32(MNstore);   /* Little Endian format */
     }

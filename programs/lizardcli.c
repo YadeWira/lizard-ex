@@ -110,6 +110,10 @@ static int usage(const char* exeName)
     PRINT_STDOUT( "\n");
     PRINT_STDOUT( "input   : a filename\n");
     PRINT_STDOUT( "          with no FILE, or when FILE is - or %s, read standard input\n", stdinmark);
+    PRINT_STDOUT( "commands :\n");
+    PRINT_STDOUT( "  a FILE... : compress (same as -z)\n");
+    PRINT_STDOUT( "  x FILE... : decompress (same as -d)\n");
+    PRINT_STDOUT( "  t FILE... : test integrity (same as -t)\n");
     PRINT_STDOUT( "Arguments :\n");
     PRINT_STDOUT( " -10...-19 : compression method fastLZ4 = 16-bit bytewise codewords\n");
     PRINT_STDOUT( "             higher number == more compression but slower\n");
@@ -121,6 +125,7 @@ static int usage(const char* exeName)
     PRINT_STDOUT( " -d     : decompression (default for %s extension)\n", LIZARD_EXTENSION);
     PRINT_STDOUT( " -z     : force compression\n");
     PRINT_STDOUT( " -f     : overwrite output without prompting \n");
+    PRINT_STDOUT( " -o FILE : write to FILE (exact path; the value is a separate argument)\n");
     PRINT_STDOUT( "--rm    : remove source file(s) after successful de/compression \n");
     PRINT_STDOUT( " -h/-H  : display help/long help and exit\n");
     return 0;
@@ -138,6 +143,7 @@ static int usage_advanced(const char* exeName)
     PRINT_STDOUT( " -c     : force write to standard output, even if it is the console\n");
     PRINT_STDOUT( " -t     : test compressed file integrity\n");
     PRINT_STDOUT( " -m     : multiple input files (implies automatic output filenames)\n");
+    PRINT_STDOUT( "--output-dir=DIR : put the derived output name inside DIR\n");
 #ifdef UTIL_HAS_CREATEFILELIST
     PRINT_STDOUT( " -r     : operate recursively on directories (sets also -m)\n");
 #endif
@@ -171,11 +177,11 @@ static int usage_longhelp(const char* exeName)
     PRINT_STDOUT( "          '%s', or '-' for standard output (pipe mode)\n", stdoutmark);
     PRINT_STDOUT( "          '%s' to discard output (test mode) \n", NULL_OUTPUT);
     PRINT_STDOUT( "[output] can be left empty. In this case, it receives the following value :\n");
-    PRINT_STDOUT( "          - if stdout is not the console, then [output] = stdout \n");
-    PRINT_STDOUT( "          - if stdout is console : \n");
-    PRINT_STDOUT( "               + for compression, output to filename%s \n", LIZARD_EXTENSION);
-    PRINT_STDOUT( "               + for decompression, output to filename without '%s'\n", LIZARD_EXTENSION);
+    PRINT_STDOUT( "          - a named input always gets the derived name:\n");
+    PRINT_STDOUT( "               + for compression, filename%s \n", LIZARD_EXTENSION);
+    PRINT_STDOUT( "               + for decompression, the filename without '%s'\n", LIZARD_EXTENSION);
     PRINT_STDOUT( "                    > if input filename has no '%s' extension : error \n", LIZARD_EXTENSION);
+    PRINT_STDOUT( "          - use -c, --stdout or '-' to write to standard output\n");
     PRINT_STDOUT( "\n");
     PRINT_STDOUT( "stdin, stdout and the console : \n");
     PRINT_STDOUT( "--------------------------------\n");
@@ -191,9 +197,9 @@ static int usage_longhelp(const char* exeName)
     PRINT_STDOUT( "Short arguments can be aggregated. For example :\n");
     PRINT_STDOUT( "----------------------------------\n");
     PRINT_STDOUT( "2 : compress 'filename' in high compression mode, overwrite output if exists\n");
-    PRINT_STDOUT( "          %s -9 -f filename \n", exeName);
+    PRINT_STDOUT( "          %s -19 -f filename \n", exeName);
     PRINT_STDOUT( "    is equivalent to :\n");
-    PRINT_STDOUT( "          %s -9f filename \n", exeName);
+    PRINT_STDOUT( "          %s -19f filename \n", exeName);
     PRINT_STDOUT( "\n");
     PRINT_STDOUT( "%s can be used in 'pure pipe mode'. For example :\n", exeName);
     PRINT_STDOUT( "-------------------------------------\n");
@@ -260,10 +266,15 @@ int main(int argc, const char** argv)
         forceStdout=0,
         main_pause=0,
         multiple_inputs=0,
+        after_options=0,
+        command_seen=0,
+        output_is_derived=0,
+        output_from_o=0,
         operationResult=0;
     operationMode_e mode = om_auto;
     const char* input_filename = NULL;
     const char* output_filename= NULL;
+    const char* output_dir = NULL;
     char* dynNameSpace = NULL;
     const char** inFileNames = (const char**) calloc(argc, sizeof(char*));
     unsigned ifnIdx=0;
@@ -311,8 +322,18 @@ int main(int argc, const char** argv)
                 continue;
             }
 
+            /* "--" ends the options: what follows is a file name, even if it
+               is the name of a command ("a", "x", "t"). */
+            if ((argument[1]=='-') && (argument[2]==0)) { after_options=1; continue; }
+
             /* long commands (--long-word) */
             if (argument[1]=='-') {
+                if (!strncmp(argument, "--output-dir=", 13)) { output_dir = argument+13; continue; }
+                if (!strcmp(argument, "--output-dir")) {
+                    if (i+1 >= argc) badusage(exeName);
+                    output_dir = argv[++i];
+                    continue;
+                }
                 if (!strcmp(argument,  "--compress")) { mode = om_compress; continue; }
                 if ((!strcmp(argument, "--decompress"))
                     || (!strcmp(argument, "--uncompress"))) { mode = om_decompress; continue; }
@@ -374,6 +395,16 @@ int main(int argc, const char** argv)
 
                     /* Overwrite */
                 case 'f': LizardIO_setOverwrite(1); break;
+
+                    /* Exact output path; the value is the next argument,
+                       never glued (-oFILE is rejected). */
+                case 'o':
+                    if (argument[1] != 0) badusage(exeName);
+                    if (i+1 >= argc) badusage(exeName);
+                    output_filename = argv[++i];
+                    if (!strcmp(output_filename, "-")) output_filename = stdoutmark;
+                    output_from_o = 1;
+                    break;
 
                     /* Verbose mode */
                 case 'v': displayLevel++; break;
@@ -460,6 +491,14 @@ int main(int argc, const char** argv)
             continue;
         }
 
+        /* The first bare argument is the c-ex command, when it is one.  A
+           file whose name is "a", "x" or "t" is passed as ./a or after --. */
+        if (!command_seen && !input_filename && !multiple_inputs && !after_options) {
+            if (!strcmp(argument, "a")) { mode = om_compress; command_seen=1; continue; }
+            if (!strcmp(argument, "x")) { mode = om_decompress; command_seen=1; continue; }
+            if (!strcmp(argument, "t")) { mode = om_test; command_seen=1; continue; }
+        }
+
         /* Store in *inFileNames[] if -m is used. */
         if (multiple_inputs) { inFileNames[ifnIdx++]=argument; continue; }
 
@@ -541,6 +580,7 @@ int main(int argc, const char** argv)
             strcpy(dynNameSpace, input_filename);
             strcat(dynNameSpace, LIZARD_EXTENSION);
             output_filename = dynNameSpace;
+            output_is_derived = 1;
             DISPLAYLEVEL(2, "Compressed filename will be : %s \n", output_filename);
             break;
         }
@@ -555,9 +595,36 @@ int main(int argc, const char** argv)
                 while ((outl >= inl-4) && (input_filename[outl] ==  extension[outl-inl+4])) dynNameSpace[outl--]=0;
             if (outl != inl-5) { DISPLAYLEVEL(1, "Cannot determine an output filename\n"); badusage(exeName); }
             output_filename = dynNameSpace;
+            output_is_derived = 1;
             DISPLAYLEVEL(2, "Decoding file %s \n", output_filename);
         }
         break;
+    }
+
+    /* --output-dir puts a derived name inside DIR.  It is not combined with
+       an exact path (-o or a second positional) or with -m (each file has its
+       own name; -m support is a later step). */
+    if (output_dir) {
+        if (!output_is_derived) { DISPLAYLEVEL(1, "--output-dir needs a derived output name\n"); badusage(exeName); }
+        {   size_t const dl = strlen(output_dir);
+            const char* const base = lastNameFromPath(output_filename);
+            size_t const nl = strlen(base);
+            int const sep = (dl > 0) && (output_dir[dl-1] != '/') && (output_dir[dl-1] != '\\');
+            char* const joined = (char*)calloc(1, dl + (size_t)sep + nl + 1);
+            if (joined == NULL) { perror(exeName); exit(1); }
+            memcpy(joined, output_dir, dl);
+            if (sep) joined[dl] = '/';
+            memcpy(joined + dl + (size_t)sep, base, nl + 1);
+            free(dynNameSpace);
+            dynNameSpace = joined;
+            output_filename = joined;
+        }
+    }
+
+    /* -o is an exact output path, so it cannot be combined with -m. */
+    if (multiple_inputs && output_from_o) {
+        DISPLAYLEVEL(1, "-o cannot be used with -m\n");
+        badusage(exeName);
     }
 
     /* Check if output is defined as console; trigger an error in this case */

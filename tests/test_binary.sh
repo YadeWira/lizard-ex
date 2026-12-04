@@ -208,6 +208,24 @@ else
     bad "-m changed the decompressed bytes"
 fi
 
+# --- c-ex commands and exact output ----------------------------------------
+cp "$WORK/text" "$WORK/cmd.txt"
+rm -f "$WORK/cmd.txt.liz" "$WORK/cmd.out.liz"
+run "$BIN" a "$WORK/cmd.txt"; [ $? -eq 0 ] && [ -f "$WORK/cmd.txt.liz" ] && ok || bad "a did not create the derived name"
+run "$BIN" t "$WORK/cmd.txt.liz"; [ $? -eq 0 ] && ok || bad "t failed"
+mv "$WORK/cmd.txt" "$WORK/cmd.orig"
+run "$BIN" x -f "$WORK/cmd.txt.liz"; [ $? -eq 0 ] && same "$WORK/cmd.txt" "$WORK/cmd.orig" && ok || bad "x did not round-trip"
+run "$BIN" a -o "$WORK/cmd.out.liz" "$WORK/cmd.txt"; [ $? -eq 0 ] && [ -f "$WORK/cmd.out.liz" ] && ok || bad "a -o did not write the exact path"
+rm -rf "$WORK/outdir"; mkdir -p "$WORK/outdir"
+run "$BIN" a --output-dir="$WORK/outdir" "$WORK/cmd.txt"; [ $? -eq 0 ] && [ -f "$WORK/outdir/cmd.txt.liz" ] && ok || bad "a --output-dir did not use the directory"
+run "$BIN" -o"$WORK/glued.liz" "$WORK/cmd.txt"; [ $? -ne 0 ] && ok || bad "a glued -oVALUE was accepted"
+run "$BIN" -m -o "$WORK/x.liz" "$WORK/cmd.txt"; [ $? -ne 0 ] && ok || bad "-m with -o was accepted"
+cp "$WORK/cmd.txt" "$WORK/a"
+( cd "$WORK" && run_bin "$BIN" a -f -- a > "$LOG" 2>&1 ); [ $? -eq 0 ] && [ -f "$WORK/a.liz" ] && ok || bad "-- did not let a file named 'a' through"
+run "$BIN" a "$WORK/cmd.txt" </dev/null; [ $? -ne 0 ] && ok || bad "an existing output was overwritten without -f"
+run "$BIN" -t "$WORK/empty"; [ $? -ne 0 ] && ok || bad "testing an empty file succeeded"
+run "$BIN" -d -c "$WORK/empty"; [ $? -ne 0 ] && ok || bad "decompressing an empty file succeeded"
+
 # --- failure cases ---------------------------------------------------------
 run "$BIN" -d -c "$WORK/text"; [ $? -ne 0 ] && ok || bad "decompressing a non-lizard file succeeded"
 run "$BIN" "$WORK/does-not-exist"; [ $? -ne 0 ] && ok || bad "compressing a missing file succeeded"
