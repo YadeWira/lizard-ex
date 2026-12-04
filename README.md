@@ -6,7 +6,7 @@ frame formats, the same C API and the same `-10` … `-49` levels, lossless.
 | Component | Status |
 |---|---|
 | CI | [![CI][ciBadge]][ciLink] |
-| Latest release | [![release v2.3.3][relBadge]][relLink] |
+| Latest release | [![release v2.4.0][relBadge]][relLink] |
 
 ```sh
 lizard -29 file        # -> file.liz

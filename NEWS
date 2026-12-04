@@ -1,3 +1,44 @@
+lizard-ex v2.4.0
+Minor release: the command line is the c-ex CLI now.  The compressed format,
+the API and the compressed output are unchanged; the library sources are
+untouched, so vendored copies of lib/ need no update.
+
+Command line:
+- Commands: `a`, `x`, `t` (aliases of -z, -d, -t), `list`, `info`, `bench`
+  and `selftest`; the first bare argument equal to a command is the command,
+  and a file with that name is passed as ./a or after `--`.
+- `list` prints one line per frame (compressed size, original size when the
+  frame stores it, content checksum, block size); `info` describes any file
+  and exits 0 when it is not a lizard stream; `--json` gives one object per
+  line for both.
+- `--version` and `-V` add the compiler and the system; `lizard a --help`
+  prints the usage of one command.
+- `-o FILE` (exact path) and `--output-dir=DIR`; `--output-dir` puts the
+  derived base name inside the directory.
+- A named input always gets its derived name; writing a compressed stream to
+  a redirected stdout because the output name was forgotten is gone.  Use
+  `-c`, `--stdout` or `-`.
+- Output = input is refused even with -f, and through a symbolic or hard
+  link.  `-t -m` no longer derives, creates or truncates output files, and
+  `--rm` is ignored in test mode.
+- Atomic writes: the output goes to DST.tmp.<pid>, is fsynced and renamed
+  into place (MoveFileEx on Windows); a failed decode leaves the previous
+  file untouched.  `--clean-temps` removes old temporaries and `--no-sync`
+  skips the fsyncs.
+- `a` verifies its own output against the source before renaming it;
+  `--no-verify` turns it off.  With stdin or --stdout there is nothing to
+  re-read, and the tool says so for stdout.
+- `--max-output=SIZE` and `--max-memory=SIZE` stop the decode before the
+  output passes the limit.
+- An empty file is rejected as a stream (44); the overwrite prompt is used
+  only when stdin is a terminal.
+- `--color` and `--progress` (auto, always, never) with NO_COLOR, TERM=dumb
+  and old-Windows fallbacks; `--json` turns the progress off.
+- Usage errors exit 2; the historical codes 44, 66 and 30 are kept, and -m
+  continues after a failure and exits 1 at the end.
+- The test suite grows from 234 to 261 command-line checks, including the
+  new commands, the atomic failure case and the output limit.
+
 lizard-ex v2.3.3
 Patch release.  The compressed format, the API and the compressed output are
 unchanged.
