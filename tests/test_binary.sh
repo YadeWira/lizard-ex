@@ -226,6 +226,17 @@ run "$BIN" a "$WORK/cmd.txt" </dev/null; [ $? -ne 0 ] && ok || bad "an existing 
 run "$BIN" -t "$WORK/empty"; [ $? -ne 0 ] && ok || bad "testing an empty file succeeded"
 run "$BIN" -d -c "$WORK/empty"; [ $? -ne 0 ] && ok || bad "decompressing an empty file succeeded"
 
+# --- metadata commands -----------------------------------------------------
+run "$BIN" selftest; [ $? -eq 0 ] && ok || bad "selftest failed"
+run "$BIN" list "$WORK/cmd.txt.liz"; [ $? -eq 0 ] && grep -q 'bytes compressed' "$LOG" && ok || bad "list failed"
+run "$BIN" info "$WORK/cmd.txt.liz"; [ $? -eq 0 ] && grep -q 'lizard frame' "$LOG" && ok || bad "info failed on a lizard stream"
+run "$BIN" info "$WORK/text"; [ $? -eq 0 ] && grep -q 'not a lizard stream' "$LOG" && ok || bad "info on a foreign file"
+run "$BIN" list "$WORK/text"; [ $? -ne 0 ] && ok || bad "list accepted a foreign file"
+run "$BIN" a --help; [ $? -eq 0 ] && grep -q 'usage:' "$LOG" && ok || bad "a --help failed"
+run "$BIN" --version; [ $? -eq 0 ] && grep -q 'Compiler:' "$LOG" && ok || bad "--version lacks the build information"
+run "$BIN" list --json "$WORK/cmd.txt.liz"; [ $? -eq 0 ] && grep -q '"compressed":' "$LOG" && ok || bad "list --json failed"
+run "$BIN" info --json "$WORK/text"; [ $? -eq 0 ] && grep -q '"format":"other"' "$LOG" && ok || bad "info --json failed on a foreign file"
+
 # --- failure cases ---------------------------------------------------------
 run "$BIN" -d -c "$WORK/text"; [ $? -ne 0 ] && ok || bad "decompressing a non-lizard file succeeded"
 run "$BIN" "$WORK/does-not-exist"; [ $? -ne 0 ] && ok || bad "compressing a missing file succeeded"

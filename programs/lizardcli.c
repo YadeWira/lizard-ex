@@ -39,9 +39,11 @@
 #include <stdio.h>    /* fprintf, getchar */
 #include <stdlib.h>   /* exit, calloc, free */
 #include <string.h>   /* strcmp, strlen */
+#include <errno.h>    /* errno, strerror */
 #include "bench.h"    /* BMK_benchFile, BMK_SetNbIterations, BMK_SetBlocksize, BMK_SetPause */
 #include "lizardio.h"    /* LizardIO_compressFilename, LizardIO_decompressFilename, LizardIO_compressMultipleFilenames */
 #include "lizard_compress.h" /* LizardHC_DEFAULT_CLEVEL, LIZARD_VERSION_STRING */
+#include "lizard_decompress.h" /* Lizard_decompress_safe */
 
 
 
@@ -114,6 +116,10 @@ static int usage(const char* exeName)
     PRINT_STDOUT( "  a FILE... : compress (same as -z)\n");
     PRINT_STDOUT( "  x FILE... : decompress (same as -d)\n");
     PRINT_STDOUT( "  t FILE... : test integrity (same as -t)\n");
+    PRINT_STDOUT( "  list FILE... : one line per frame\n");
+    PRINT_STDOUT( "  info FILE... : describe any file\n");
+    PRINT_STDOUT( "  bench FILE... : benchmark (same as -b)\n");
+    PRINT_STDOUT( "  selftest : internal round trips\n");
     PRINT_STDOUT( "Arguments :\n");
     PRINT_STDOUT( " -10...-19 : compression method fastLZ4 = 16-bit bytewise codewords\n");
     PRINT_STDOUT( "             higher number == more compression but slower\n");
@@ -128,6 +134,38 @@ static int usage(const char* exeName)
     PRINT_STDOUT( " -o FILE : write to FILE (exact path; the value is a separate argument)\n");
     PRINT_STDOUT( "--rm    : remove source file(s) after successful de/compression \n");
     PRINT_STDOUT( " -h/-H  : display help/long help and exit\n");
+    return 0;
+}
+
+static int usage_command(const char* exeName, const char* cmd)
+{
+    PRINT_STDOUT("%s %s\n\n", exeName, cmd);
+    if (!strcmp(cmd, "a")) {
+        PRINT_STDOUT("usage: %s a [options] FILE [OUTPUT]\n\n", exeName);
+        PRINT_STDOUT("Compress.  FILE gets FILE%s, or OUTPUT/-o, or --output-dir=DIR.\n",
+                     LIZARD_EXTENSION);
+    } else if (!strcmp(cmd, "x")) {
+        PRINT_STDOUT("usage: %s x [options] FILE%s [OUTPUT]\n\n", exeName, LIZARD_EXTENSION);
+        PRINT_STDOUT("Decompress.  FILE%s gets FILE, or OUTPUT/-o, or --output-dir=DIR.\n",
+                     LIZARD_EXTENSION);
+    } else if (!strcmp(cmd, "t")) {
+        PRINT_STDOUT("usage: %s t [options] FILE...\n\n", exeName);
+        PRINT_STDOUT("Decode and verify in memory; writes nothing.\n");
+    } else if (!strcmp(cmd, "list")) {
+        PRINT_STDOUT("usage: %s list [FILE...]\n\n", exeName);
+        PRINT_STDOUT("One line per frame: compressed size, original size if stored, checksum, block size.\n");
+    } else if (!strcmp(cmd, "info")) {
+        PRINT_STDOUT("usage: %s info [FILE...]\n\n", exeName);
+        PRINT_STDOUT("Describe any file.  A file that is not a lizard stream prints\n");
+        PRINT_STDOUT("'not a lizard stream' and exits 0.\n");
+    } else if (!strcmp(cmd, "bench")) {
+        PRINT_STDOUT("usage: %s bench [options] [FILE...]\n\n", exeName);
+        PRINT_STDOUT("Measure compression and decompression on this machine; same as -b.\n");
+    } else if (!strcmp(cmd, "selftest")) {
+        PRINT_STDOUT("usage: %s selftest\n\n", exeName);
+        PRINT_STDOUT("Internal block round trips at several levels and sizes.\n");
+    }
+    PRINT_STDOUT("\nRun '%s -H' for every option.\n", exeName);
     return 0;
 }
 
@@ -153,6 +191,7 @@ static int usage_advanced(const char* exeName)
     PRINT_STDOUT( "--no-frame-crc : disable stream checksum (default:enabled)\n");
     PRINT_STDOUT( "--content-size : compressed frame includes original size (default:not present)\n");
     PRINT_STDOUT( "--[no-]sparse  : sparse mode (default:enabled on file, disabled on stdout)\n");
+    PRINT_STDOUT( "--json         : list/info: one JSON object per line\n");
     PRINT_STDOUT( "Benchmark arguments :\n");
     PRINT_STDOUT( " -b#    : benchmark file(s), using # compression level (default : 1) \n");
     PRINT_STDOUT( " -e#    : test all compression levels from -bX to # (default : 1)\n");
@@ -217,6 +256,24 @@ static int version_info(void)
            "Library license: 2-Clause BSD <http://opensource.org/license/BSD-2-Clause>\n"
            "This is free software: you are free to change and redistribute it.\n"
            "There is NO WARRANTY, to the extent permitted by law.\n" );
+#if defined(__clang__)
+    fprintf(stdout, "Compiler: clang " __clang_version__ "\n");
+#elif defined(__GNUC__)
+    fprintf(stdout, "Compiler: gcc " __VERSION__ "\n");
+#elif defined(_MSC_VER)
+    fprintf(stdout, "Compiler: MSVC %d\n", (int)_MSC_VER);
+#else
+    fprintf(stdout, "Compiler: unknown\n");
+#endif
+#if defined(_WIN32)
+    fprintf(stdout, "System: Windows, %d-bit, built %s\n", (int)(sizeof(void*)*8), __DATE__);
+#elif defined(__APPLE__)
+    fprintf(stdout, "System: macOS, %d-bit, built %s\n", (int)(sizeof(void*)*8), __DATE__);
+#elif defined(__linux__)
+    fprintf(stdout, "System: Linux, %d-bit, built %s\n", (int)(sizeof(void*)*8), __DATE__);
+#else
+    fprintf(stdout, "System: unknown, %d-bit, built %s\n", (int)(sizeof(void*)*8), __DATE__);
+#endif
     return 0;
 }
 
@@ -243,6 +300,258 @@ static const char* lastNameFromPath(const char* path)
     return name+1;
 }
 
+static int g_json = 0;   /* list/info: one JSON object per line */
+
+static void json_string(const char* s)
+{
+    putchar('"');
+    for (; *s; s++) {
+        unsigned char const c = (unsigned char)*s;
+        if (c == '"' || c == '\\') printf("\\%c", c);
+        else if (c < 0x20) printf("\\u%04x", (unsigned)c);
+        else putchar(c);
+    }
+    putchar('"');
+}
+
+
+/*-************************************
+*  c-ex metadata commands (list, info, selftest)
+**************************************/
+static unsigned long long read_le(const unsigned char* p, unsigned n)
+{
+    unsigned long long v = 0;
+    unsigned i;
+    for (i = 0; i < n; i++) v |= ((unsigned long long)p[i]) << (8 * i);
+    return v;
+}
+
+typedef struct {
+    unsigned version;
+    int block_indep;
+    int block_checksum;
+    int content_checksum;
+    int has_content_size;
+    unsigned long long content_size;
+    unsigned block_id;
+    unsigned long long header_size;
+} frame_header_t;
+
+static const char* block_size_name(unsigned id)
+{
+    switch (id) {
+    case 1: return "128 KB";
+    case 2: return "256 KB";
+    case 3: return "1 MB";
+    case 4: return "4 MB";
+    case 5: return "16 MB";
+    case 6: return "64 MB";
+    case 7: return "256 MB";
+    default: return "invalid size";
+    }
+}
+
+/* @result : 1 = header read, 0 = not a lizard stream (EOF or other magic),
+             -1 = truncated or unsupported header */
+static int read_frame_header(FILE* f, frame_header_t* h)
+{
+    unsigned char b[8];
+    unsigned char flg, bd;
+
+    if (fread(b, 1, 4, f) != 4) return 0;
+    if (read_le(b, 4) != 0x184D2206U) return 0;
+    if (fread(&flg, 1, 1, f) != 1) return -1;
+    if (fread(&bd, 1, 1, f) != 1) return -1;
+
+    h->version = (unsigned)(flg >> 6) & 3;
+    h->block_indep = (flg >> 5) & 1;
+    h->block_checksum = (flg >> 4) & 1;
+    h->has_content_size = (flg >> 3) & 1;
+    h->content_checksum = (flg >> 2) & 1;
+    h->block_id = (unsigned)(bd >> 4) & 7;
+    h->content_size = 0;
+    h->header_size = 6;
+    if (h->version != 1) return -1;
+    if (h->has_content_size) {
+        if (fread(b, 1, 8, f) != 8) return -1;
+        h->content_size = read_le(b, 8);
+        h->header_size += 8;
+    }
+    if (fread(b, 1, 1, f) != 1) return -1;   /* header checksum */
+    h->header_size += 1;
+    return 1;
+}
+
+static int skip_ll(FILE* f, unsigned long long n)
+{
+    unsigned char buf[65536];
+    while (n) {
+        size_t const chunk = n > sizeof(buf) ? sizeof(buf) : (size_t)n;
+        if (fread(buf, 1, chunk, f) != chunk) return 0;
+        n -= chunk;
+    }
+    return 1;
+}
+
+static FILE* open_meta_input(const char* name)
+{
+    FILE* f;
+    if (!strcmp(name, stdinmark)) { SET_BINARY_MODE(stdin); return stdin; }
+    f = fopen(name, "rb");
+    if (f == NULL) DISPLAYLEVEL(1, "%s: %s\n", name, strerror(errno));
+    return f;
+}
+
+static int list_file(const char* name)
+{
+    FILE* const f = open_meta_input(name);
+    int frames = 0, failed = 0;
+
+    if (f == NULL) return 1;
+    for (;;) {
+        frame_header_t h;
+        unsigned long long csize;
+        int const r = read_frame_header(f, &h);
+        if (r == 0) break;                       /* EOF or not ours */
+        if (r < 0) { DISPLAYLEVEL(1, "%s: damaged frame header\n", name); failed = 1; break; }
+        csize = h.header_size;
+        for (;;) {
+            unsigned char b[4];
+            unsigned long long block;
+            if (fread(b, 1, 4, f) != 4) { failed = 1; break; }
+            block = read_le(b, 4);
+            csize += 4;
+            if (block == 0) break;               /* EndMark */
+            block &= 0x7FFFFFFFULL;
+            if (!skip_ll(f, block)) { failed = 1; break; }
+            csize += block;
+            if (h.block_checksum) {
+                if (!skip_ll(f, 4)) { failed = 1; break; }
+                csize += 4;
+            }
+        }
+        if (failed) { DISPLAYLEVEL(1, "%s: truncated frame\n", name); break; }
+        if (h.content_checksum) {
+            if (!skip_ll(f, 4)) { DISPLAYLEVEL(1, "%s: truncated frame\n", name); failed = 1; break; }
+            csize += 4;
+        }
+        frames++;
+        if (g_json) {
+            printf("{\"file\":"); json_string(name);
+            printf(",\"frame\":%d,\"compressed\":%llu,\"original\":", frames, csize);
+            if (h.has_content_size) printf("%llu", h.content_size); else printf("null");
+            printf(",\"content_checksum\":%s", h.content_checksum ? "\"xxh32\"" : "null");
+            printf(",\"block_size\":"); json_string(block_size_name(h.block_id));
+            printf("}\n");
+        } else {
+            printf("%s: frame %d: %llu bytes compressed, ", name, frames, csize);
+            if (h.has_content_size) printf("%llu bytes original, ", h.content_size);
+            else printf("original size not stored, ");
+            printf("%s, block size %s\n",
+                   h.content_checksum ? "XXH32 content checksum" : "no content checksum",
+                   block_size_name(h.block_id));
+        }
+    }
+    if (f != stdin) fclose(f);
+    if (failed) return 1;
+    if (frames == 0) { DISPLAYLEVEL(1, "%s: not a lizard stream\n", name); return 1; }
+    return 0;
+}
+
+static int info_file(const char* name)
+{
+    FILE* const f = open_meta_input(name);
+    frame_header_t h;
+    int r;
+
+    if (f == NULL) return 1;
+    r = read_frame_header(f, &h);
+    if (f != stdin) fclose(f);
+    if (r == 0) {
+        if (g_json) {
+            printf("{\"file\":"); json_string(name);
+            printf(",\"format\":\"other\"}\n");
+        } else printf("%s: not a lizard stream\n", name);
+        return 0;
+    }
+    if (r < 0) { DISPLAYLEVEL(1, "%s: damaged frame header\n", name); return 1; }
+    if (g_json) {
+        printf("{\"file\":"); json_string(name);
+        printf(",\"format\":\"lizard\",\"version\":%u", h.version);
+        printf(",\"block_independent\":%s", h.block_indep ? "true" : "false");
+        printf(",\"original\":");
+        if (h.has_content_size) printf("%llu", h.content_size); else printf("null");
+        printf(",\"content_checksum\":%s", h.content_checksum ? "\"xxh32\"" : "null");
+        printf(",\"block_checksum\":%s", h.block_checksum ? "true" : "false");
+        printf(",\"block_size\":"); json_string(block_size_name(h.block_id));
+        printf("}\n");
+    } else {
+        printf("%s: lizard frame, version %u, blocks %s, ", name, h.version,
+               h.block_indep ? "independent" : "linked");
+        if (h.has_content_size) printf("%llu bytes original, ", h.content_size);
+        else printf("original size not stored, ");
+        printf("%s, block checksum %s, block size %s\n",
+               h.content_checksum ? "XXH32 content checksum" : "no content checksum",
+               h.block_checksum ? "on" : "off",
+               block_size_name(h.block_id));
+    }
+    return 0;
+}
+
+static int list_info_files(int const is_list, const char** names, unsigned n)
+{
+    unsigned i;
+    int failed = 0;
+    if (n == 0) return is_list ? list_file(stdinmark) : info_file(stdinmark);
+    for (i = 0; i < n; i++)
+        failed += is_list ? list_file(names[i]) : info_file(names[i]);
+    return failed ? 1 : 0;
+}
+
+static int self_test(void)
+{
+    static const int levels[] = { 10, 20, 30, 40, 49 };
+    static const size_t sizes[] = { 1, 7, 64, 1000, 70000 };
+    unsigned i, j;
+    int cases = 0;
+
+    for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        size_t const n = sizes[i];
+        unsigned char* const src = (unsigned char*)malloc(n);
+        unsigned char* const out = (unsigned char*)malloc(n);
+        if (src == NULL || out == NULL) {
+            free(src); free(out);
+            DISPLAYLEVEL(1, "selftest: allocation failure\n");
+            return 1;
+        }
+        for (j = 0; j < n; j++) src[j] = (unsigned char)((j * 31u + (j >> 8)) & 0xFF);
+        for (j = 0; j < sizeof(levels) / sizeof(levels[0]); j++) {
+            int const bound = Lizard_compressBound((int)n);
+            unsigned char* const c = (unsigned char*)malloc((size_t)bound);
+            int csize, dsize;
+            if (c == NULL) {
+                free(src); free(out);
+                DISPLAYLEVEL(1, "selftest: allocation failure\n");
+                return 1;
+            }
+            csize = Lizard_compress((const char*)src, (char*)c, (int)n, bound, levels[j]);
+            dsize = (csize > 0) ?
+                Lizard_decompress_safe((const char*)c, (char*)out, csize, (int)n) : -1;
+            if (csize <= 0 || dsize != (int)n || memcmp(src, out, n) != 0) {
+                DISPLAYLEVEL(1, "selftest: block round trip failed at level -%d, %u bytes\n",
+                             levels[j], (unsigned)n);
+                free(c); free(src); free(out);
+                return 1;
+            }
+            free(c);
+            cases++;
+        }
+        free(src); free(out);
+    }
+    printf("selftest: OK (%d block round trips)\n", cases);
+    return 0;
+}
+
 
 /*! readU32FromChar() :
     @return : unsigned integer value reach from input in `char` format
@@ -256,7 +565,8 @@ static unsigned readU32FromChar(const char** stringPtr)
     return result;
 }
 
-typedef enum { om_auto, om_compress, om_decompress, om_test, om_bench } operationMode_e;
+typedef enum { om_auto, om_compress, om_decompress, om_test, om_bench,
+               om_list, om_info, om_selftest } operationMode_e;
 
 int main(int argc, const char** argv)
 {
@@ -275,6 +585,7 @@ int main(int argc, const char** argv)
     const char* input_filename = NULL;
     const char* output_filename= NULL;
     const char* output_dir = NULL;
+    const char* command_name = NULL;
     char* dynNameSpace = NULL;
     const char** inFileNames = (const char**) calloc(argc, sizeof(char*));
     unsigned ifnIdx=0;
@@ -347,12 +658,17 @@ int main(int argc, const char** argv)
                 if (!strcmp(argument,  "--no-frame-crc")) { LizardIO_setStreamChecksumMode(0); continue; }
                 if (!strcmp(argument,  "--content-size")) { LizardIO_setContentSize(1); continue; }
                 if (!strcmp(argument,  "--no-content-size")) { LizardIO_setContentSize(0); continue; }
+                if (!strcmp(argument,  "--json")) { g_json = 1; continue; }
                 if (!strcmp(argument,  "--sparse")) { LizardIO_setSparseFile(2); continue; }
                 if (!strcmp(argument,  "--no-sparse")) { LizardIO_setSparseFile(0); continue; }
                 if (!strcmp(argument,  "--verbose")) { displayLevel++; continue; }
                 if (!strcmp(argument,  "--quiet")) { if (displayLevel) displayLevel--; continue; }
-                if (!strcmp(argument,  "--version")) { DISPLAY(WELCOME_MESSAGE); return 0; }
-                if (!strcmp(argument,  "--help")) { usage_advanced(exeName); goto _cleanup; }
+                if (!strcmp(argument,  "--version")) { version_info(); goto _cleanup; }
+                if (!strcmp(argument,  "--help")) {
+                    if (command_name) usage_command(exeName, command_name);
+                    else usage_advanced(exeName);
+                    goto _cleanup;
+                }
                 if (!strcmp(argument,  "--keep")) { LizardIO_setRemoveSrcFile(0); continue; }   /* keep source file (default) */
                 if (!strcmp(argument,  "--rm")) { LizardIO_setRemoveSrcFile(1); continue; }
             }
@@ -370,8 +686,12 @@ int main(int argc, const char** argv)
                 switch(argument[0])
                 {
                     /* Display help */
-                case 'h': usage_advanced(exeName); goto _cleanup;
-                case 'H': usage_longhelp(exeName); goto _cleanup;
+                case 'h': if (command_name) usage_command(exeName, command_name);
+                          else usage_advanced(exeName);
+                          goto _cleanup;
+                case 'H': if (command_name) usage_command(exeName, command_name);
+                          else usage_longhelp(exeName);
+                          goto _cleanup;
                     /* Display version info */
                 case 'V': version_info(); goto _cleanup;
 
@@ -494,9 +814,22 @@ int main(int argc, const char** argv)
         /* The first bare argument is the c-ex command, when it is one.  A
            file whose name is "a", "x" or "t" is passed as ./a or after --. */
         if (!command_seen && !input_filename && !multiple_inputs && !after_options) {
-            if (!strcmp(argument, "a")) { mode = om_compress; command_seen=1; continue; }
-            if (!strcmp(argument, "x")) { mode = om_decompress; command_seen=1; continue; }
-            if (!strcmp(argument, "t")) { mode = om_test; command_seen=1; continue; }
+            operationMode_e m = om_auto;
+            if (!strcmp(argument, "a")) m = om_compress;
+            else if (!strcmp(argument, "x")) m = om_decompress;
+            else if (!strcmp(argument, "t")) m = om_test;
+            else if (!strcmp(argument, "list")) m = om_list;
+            else if (!strcmp(argument, "info")) m = om_info;
+            else if (!strcmp(argument, "bench")) m = om_bench;
+            else if (!strcmp(argument, "selftest")) m = om_selftest;
+            if (m != om_auto) {
+                mode = m;
+                command_name = argument;
+                command_seen = 1;
+                if (mode == om_bench || mode == om_list || mode == om_info)
+                    multiple_inputs = 1;   /* every following bare argument is a file */
+                continue;
+            }
         }
 
         /* Store in *inFileNames[] if -m is used. */
@@ -533,6 +866,16 @@ int main(int argc, const char** argv)
             }
         }
 #endif
+    }
+
+    /* metadata commands */
+    if (mode == om_list || mode == om_info) {
+        operationResult = list_info_files(mode == om_list, inFileNames, ifnIdx);
+        goto _cleanup;
+    }
+    if (mode == om_selftest) {
+        operationResult = self_test();
+        goto _cleanup;
     }
 
     /* benchmark and test modes */
