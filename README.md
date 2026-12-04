@@ -72,28 +72,22 @@ and the exact contents: [Installing][wikiInstalling].
 
 ## Using lizard
 
-```
-lizard [arg] [input] [output]
-```
-
-| Argument | Meaning |
+| Command | What it does |
 |---|---|
-| `-10` … `-49` | compression level (see [Compression levels][wikiLevels]) |
-| `-d` | decompress (default when the name ends in `.liz`) |
-| `-z` | force compression |
-| `-t` | test integrity; writes nothing |
-| `-m` | multiple input files, derived output names |
-| `-r` | recurse into directories (implies `-m`) |
-| `-f` | overwrite an existing output |
-| `-c` | write to stdout, even to a console |
-| `-B#`, `-BD` | block size (1–7) and linked blocks |
-| `--no-frame-crc`, `--content-size`, `--[no-]sparse` | frame and file options |
-| `-V` | version |
-| `-h` / `-H` | short / long help |
+| `lizard a FILE...` | compress (alias of `-z`); `FILE` → `FILE.liz` |
+| `lizard x FILE...` | decompress (alias of `-d`); `FILE.liz` → `FILE` |
+| `lizard t FILE...` | decode and verify in memory; writes nothing |
+| `lizard list FILE...` | one line per frame: sizes, checksum, block size |
+| `lizard info FILE...` | describe any file; a foreign one exits 0 |
+| `lizard bench FILE...` | benchmark compression and decompression |
+| `lizard selftest` | internal round trips |
+| `lizard --version`, `-V` | version, compiler and system |
 
-A named input always gets its derived name; use `-c` or `-` to pipe. The `a`, `x`, `list`, `info`
-and `selftest` commands of the c-ex family are planned for the CLI update; today the flags above
-are the interface. Full details: [Using lizard][wikiUsing].
+Options: `-10` … `-49` levels, `-f`, `-c`/`--stdout`, `-o FILE`, `--output-dir=DIR`, `-m`, `-r`,
+`-B#`/`-BD`, `--no-frame-crc`, `--content-size`, `--[no-]sparse`, `--verify`/`--no-verify`,
+`--clean-temps`, `--no-sync`, `--json` (for `list`/`info`), `--color`/`--progress`. A named input
+always gets its derived name; use `-c` or `-` to pipe. Every command, switch and exit code:
+[`doc/CLI.md`](doc/CLI.md) and [Using lizard][wikiUsing].
 
 ## Benchmarks
 
@@ -148,9 +142,11 @@ input. The block API, the frame API and the streaming/dictionary calls:
 - **Corrupt input.** The decoders return an error instead of reading out of bounds; `-t` decodes in
   memory and writes nothing. The frame checksum (XXH32) is on by default and catches corruption;
   streams written with `--no-frame-crc` can be damaged without being noticed.
-- **No partial writes from a bad decode.** `-t` does not touch the filesystem, and the tool refuses
-  to write over its own input. Atomic replacement of the output is planned with the CLI update; a
-  kill during a write can still leave a truncated `.liz`.
+- **No partial writes from a bad decode.** `-t` does not touch the filesystem, a failed decode
+  removes its temporary, and the output is written to `DST.tmp.<pid>`, synced and renamed into
+  place, so a kill during a write never leaves a truncated file under the final name. The tool
+  refuses to write over its own input, and `a` verifies its own output against the source before
+  renaming it (`--no-verify` turns that off).
 - **What it does not do.** It does not repair damaged streams and does not authenticate data: the
   checksum detects accidental corruption, not tampering.
 - **Reporting a bug.** Open an issue at <https://github.com/YadeWira/lizard-ex/issues> with the
@@ -161,7 +157,7 @@ input. The block API, the frame API and the streaming/dictionary calls:
 ```sh
 make                       # lib/liblizard.{a,so} and programs/lizard
 make test-fast             # bounded regression suite, a few minutes
-make test-binary           # 234 command line checks on the built program
+make test-binary           # 258 command line checks on the built program
 make test-fuzz             # decoder fuzzing (libFuzzer + ASan/UBSan), one minute
 make windows               # Windows x64 lizard.exe with mingw-w64
 ```
