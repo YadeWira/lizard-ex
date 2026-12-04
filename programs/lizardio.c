@@ -54,6 +54,14 @@
 #include <sys/stat.h>  /* stat64 */
 #include "lizardio.h"
 #include "lizard_frame.h"
+#if defined(_WIN32)
+#  include <io.h>       /* _commit, _fileno */
+#  define LIZARDIO_FSYNC(f) _commit(_fileno(f))
+#else
+#  include <unistd.h>   /* fsync, close */
+#  include <fcntl.h>    /* open */
+#  define LIZARDIO_FSYNC(f) fsync(fileno(f))
+#endif
 
 
 
@@ -225,6 +233,14 @@ int LizardIO_setContentSize(int enable)
 static U32 g_removeSrcFile = 0;
 void LizardIO_setRemoveSrcFile(unsigned flag) { g_removeSrcFile = (flag>0); }
 
+/* Atomic writes: the data goes to DST.tmp.<pid> and is renamed to DST when the
+   run succeeds.  g_tmpPath is NULL for stdout, the null device and irregular
+   destinations (devices, FIFOs, symlinks), which are written directly. */
+static int g_noSync = 0;
+static char* g_tmpPath = NULL;
+static const char* g_finalPath = NULL;
+int LizardIO_setNoSync(int yes) { g_noSync = (yes!=0); return g_noSync; }
+
 
 
 /* ************************************************************************ **
@@ -291,6 +307,103 @@ static int LizardIO_isSameFile(const char* f1, const char* f2)
 }
 
 
+/* 1 if the destination exists and is not a regular file (a device, a FIFO,
+   a symlink...).  Those are written directly, not through a temporary. */
+static int LizardIO_isIrregularDst(const char* name)
+{
+#if defined(_WIN32)
+    DWORD const a = GetFileAttributesA(name);
+    if (a == INVALID_FILE_ATTRIBUTES) return 0;
+    return (a & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_DEVICE | FILE_ATTRIBUTE_REPARSE_POINT)) != 0;
+#else
+    struct stat st;
+    if (lstat(name, &st) != 0) return 0;
+    return !S_ISREG(st.st_mode);
+#endif
+}
+
+static char* LizardIO_tempName(const char* dst)
+{
+    size_t const n = strlen(dst);
+    char* const p = (char*)malloc(n + 32);
+    if (p == NULL) return NULL;
+#if defined(_WIN32)
+    sprintf(p, "%s.tmp.%lu", dst, (unsigned long)GetCurrentProcessId());
+#else
+    sprintf(p, "%s.tmp.%ld", dst, (long)getpid());
+#endif
+    return p;
+}
+
+#if !defined(_WIN32)
+static void LizardIO_syncDir(const char* path)
+{
+    char buf[4096];
+    const char* const slash = strrchr(path, '/');
+    int fd;
+    if (slash == NULL) {
+        strcpy(buf, ".");
+    } else {
+        size_t n = (size_t)(slash - path);
+        if (n == 0) n = 1;                       /* root */
+        if (n >= sizeof(buf)) return;
+        memcpy(buf, path, n);
+        buf[n] = 0;
+    }
+    fd = open(buf, O_RDONLY);
+    if (fd >= 0) { fsync(fd); close(fd); }
+}
+#endif
+
+/* Flush, sync and rename the temporary into place.  stdout is only flushed. */
+static int LizardIO_commitDstFile(FILE* f)
+{
+    if (f == NULL) return 1;
+    if (fflush(f) != 0) {
+        DISPLAYLEVEL(1, "Write error : cannot flush the output\n");
+        if (f != stdout) fclose(f);
+        return 1;
+    }
+    if (f == stdout) return 0;
+    if (!g_noSync) LIZARDIO_FSYNC(f);
+    if (fclose(f) != 0) return 1;
+    if (g_tmpPath != NULL) {
+#if defined(_WIN32)
+        if (!MoveFileExA(g_tmpPath, g_finalPath, g_overwrite ? MOVEFILE_REPLACE_EXISTING : 0)) {
+            DISPLAYLEVEL(1, "%s: cannot rename the temporary file\n", g_finalPath);
+            remove(g_tmpPath);
+            free(g_tmpPath); g_tmpPath = NULL; g_finalPath = NULL;
+            return 1;
+        }
+#else
+        if (rename(g_tmpPath, g_finalPath) != 0) {
+            DISPLAYLEVEL(1, "%s: %s\n", g_finalPath, strerror(errno));
+            remove(g_tmpPath);
+            free(g_tmpPath); g_tmpPath = NULL; g_finalPath = NULL;
+            return 1;
+        }
+        if (!g_noSync) LizardIO_syncDir(g_finalPath);
+#endif
+        free(g_tmpPath);
+        g_tmpPath = NULL;
+        g_finalPath = NULL;
+    }
+    return 0;
+}
+
+/* Close and remove the temporary, leaving the final name untouched. */
+static void LizardIO_abortDstFile(FILE* f)
+{
+    if (f != NULL && f != stdout) fclose(f);
+    if (g_tmpPath != NULL) {
+        remove(g_tmpPath);
+        free(g_tmpPath);
+        g_tmpPath = NULL;
+        g_finalPath = NULL;
+    }
+}
+
+
 /** FIO_openDstFile() :
  * condition : `dstFileName` must be non-NULL.
  * @result : FILE* to `dstFileName`, or NULL if it fails */
@@ -307,6 +420,7 @@ static FILE* LizardIO_openDstFile(const char* dstFileName)
             DISPLAYLEVEL(4, "Sparse File Support is automatically disabled on stdout ; try --sparse \n");
         }
     } else {
+        free(g_tmpPath); g_tmpPath = NULL; g_finalPath = NULL;
         if (!g_overwrite && strcmp (dstFileName, nulmark)) {  /* Check if destination file already exists */
             f = fopen( dstFileName, "rb" );
             if (f != NULL) {  /* dest exists, prompt for overwrite authorization */
@@ -323,8 +437,22 @@ static FILE* LizardIO_openDstFile(const char* dstFileName)
                     }
                     while ((ch!=EOF) && (ch!='\n')) ch = getchar();  /* flush rest of input line */
         }   }   }
-        f = fopen( dstFileName, "wb" );
-        if (f==NULL) DISPLAYLEVEL(1, "%s: %s\n", dstFileName, strerror(errno));
+        if (!strcmp(dstFileName, nulmark) || LizardIO_isIrregularDst(dstFileName)) {
+            f = fopen( dstFileName, "wb" );
+            if (f==NULL) DISPLAYLEVEL(1, "%s: %s\n", dstFileName, strerror(errno));
+        } else {
+            g_tmpPath = LizardIO_tempName(dstFileName);
+            if (g_tmpPath == NULL) {
+                DISPLAYLEVEL(1, "%s: allocation error\n", dstFileName);
+                return NULL;
+            }
+            g_finalPath = dstFileName;
+            f = fopen( g_tmpPath, "wb" );
+            if (f==NULL) {
+                DISPLAYLEVEL(1, "%s: %s\n", g_tmpPath, strerror(errno));
+                free(g_tmpPath); g_tmpPath = NULL; g_finalPath = NULL;
+            }
+        }
     }
 
     /* sparse file */
@@ -490,9 +618,9 @@ static int LizardIO_compressFilename_extRess(cRess_t ress, const char* srcFileNa
         compressedfilesize += headerSize;
     }
 
-    /* Release files */
+    /* Release files; the temporary is renamed when everything went well */
     fclose (srcFile);
-    fclose (dstFile);
+    if (LizardIO_commitDstFile(dstFile)) return 1;
 
     /* Copy owner, file permissions and modification time */
     {   stat_t statbuf;
@@ -893,11 +1021,11 @@ static int LizardIO_decompressDstFile(dRess_t ress, const char* input_filename, 
     if (LizardIO_decompressSrcFile(ress, input_filename, output_filename)) {
         /* The input could not be opened: propagate it, otherwise "lizard -t"
            reports success on a file that does not exist. */
-        fclose(foutput);
+        LizardIO_abortDstFile(foutput);
         return 1;
     }
 
-    fclose(foutput);
+    if (LizardIO_commitDstFile(foutput)) return 1;
 
     /* Copy owner, file permissions and modification time */
     {   stat_t statbuf;

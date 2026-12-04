@@ -97,5 +97,8 @@ int LizardIO_setContentSize(int enable);
 
 void LizardIO_setRemoveSrcFile(unsigned flag);
 
+/* Default setting : 0 (sync the output and its directory) */
+int LizardIO_setNoSync(int yes);
+
 
 #endif  /* LIZARDIO_H_237902873 */

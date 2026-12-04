@@ -236,6 +236,7 @@ run "$BIN" a --help; [ $? -eq 0 ] && grep -q 'usage:' "$LOG" && ok || bad "a --h
 run "$BIN" --version; [ $? -eq 0 ] && grep -q 'Compiler:' "$LOG" && ok || bad "--version lacks the build information"
 run "$BIN" list --json "$WORK/cmd.txt.liz"; [ $? -eq 0 ] && grep -q '"compressed":' "$LOG" && ok || bad "list --json failed"
 run "$BIN" info --json "$WORK/text"; [ $? -eq 0 ] && grep -q '"format":"other"' "$LOG" && ok || bad "info --json failed on a foreign file"
+run "$BIN" -oBAD "$WORK/text"; [ $? -eq 2 ] && ok || bad "a usage error did not exit 2"
 
 # --- failure cases ---------------------------------------------------------
 run "$BIN" -d -c "$WORK/text"; [ $? -ne 0 ] && ok || bad "decompressing a non-lizard file succeeded"
@@ -253,6 +254,17 @@ if [ "$size" -gt 16 ]; then
     [ $? -ne 0 ] && ok || bad "a corrupted stream passed -t"
 else
     bad "compressed sample too small to corrupt"
+fi
+
+# --- atomic writes ---------------------------------------------------------
+printf 'KEEP' > "$WORK/keep.text"
+cp "$WORK/keep.text" "$WORK/keep.out"
+run "$BIN" -d -f "$WORK/c.liz" "$WORK/keep.out"
+rc=$?
+if [ "$rc" -ne 0 ] && same "$WORK/keep.out" "$WORK/keep.text"; then
+    ok
+else
+    bad "a failed decode replaced the existing output (exit $rc)"
 fi
 
 # --- result ----------------------------------------------------------------
